@@ -1,0 +1,78 @@
+cmake_minimum_required(VERSION 3.28)
+project(COLATA LANGUAGES CXX)
+
+option(COLATA_WITH_CUDA       "Compila il backend CUDA"                         OFF)
+option(COLATA_VERIFY          "Build di verifica: niente FMA (D8)"              OFF)
+option(COLATA_CUDA_AWARE_MPI  "Passa buffer device direttamente a MPI (D5)"     OFF)
+set(COLATA_REAL "double" CACHE STRING "Tipo reale del modello (D6)")
+set_property(CACHE COLATA_REAL PROPERTY STRINGS double float)
+if(NOT COLATA_REAL MATCHES "^(double|float)$")
+    message(FATAL_ERROR "COLATA_REAL deve essere double o float, non '${COLATA_REAL}'")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(COLATA_WITH_CUDA)
+    # Va controllato PRIMA di enable_language: dopo, CMake mette il default del compilatore.
+    if(NOT CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES MATCHES "^(native|all|all-major)$")
+        message(FATAL_ERROR "Con COLATA_WITH_CUDA=ON serve CMAKE_CUDA_ARCHITECTURES esplicito (es. 80), niente native/all")
+    endif()
+    enable_language(CUDA)
+    set(CMAKE_CUDA_STANDARD 20)
+    set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+    find_package(CUDAToolkit REQUIRED)
+endif()
+
+find_package(OpenMP REQUIRED COMPONENTS CXX)
+# Solo l'API C di MPI: niente header dei binding C++ (deprecati, assenti in OpenMPI 5).
+# Con OpenMPI 4 il wrapper collega comunque libmpi_cxx.so: innocuo, sparisce con OpenMPI 5.
+set(MPI_CXX_SKIP_MPICXX ON)
+find_package(MPI REQUIRED COMPONENTS CXX)
+
+# ---- colata_core ------------------------------------------------------------
+# ponytail: INTERFACE finché non esiste il primo .cpp in src/; allora diventa
+# add_library(colata_core STATIC ...) e le parole INTERFACE qui sotto diventano PUBLIC.
+add_library(colata_core INTERFACE)
+target_include_directories(colata_core INTERFACE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(colata_core INTERFACE OpenMP::OpenMP_CXX MPI::MPI_CXX)
+target_compile_definitions(colata_core INTERFACE
+    COLATA_REAL_TYPE=${COLATA_REAL}
+    $<$<BOOL:${COLATA_CUDA_AWARE_MPI}>:COLATA_CUDA_AWARE_MPI>
+    $<$<BOOL:${COLATA_WITH_CUDA}>:COLATA_WITH_CUDA>)
+if(COLATA_VERIFY)
+    target_compile_definitions(colata_core INTERFACE COLATA_VERIFY)
+    target_compile_options(colata_core INTERFACE
+        $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>
+        $<$<COMPILE_LANGUAGE:CUDA>:--fmad=false -Xcompiler=-ffp-contract=off>)
+endif()
+
+# ---- colata_cuda ------------------------------------------------------------
+if(COLATA_WITH_CUDA)
+    add_library(colata_cuda STATIC src/CudaBackend.cu)
+    # Un solo runtime CUDA: quello statico, che CMake già aggiunge (CMAKE_CUDA_RUNTIME_LIBRARY=Static).
+    target_link_libraries(colata_cuda PUBLIC colata_core CUDA::cudart_static)
+endif()
+
+# ---- colata -----------------------------------------------------------------
+add_executable(colata src/main.cpp)
+target_link_libraries(colata PRIVATE colata_core $<TARGET_NAME_IF_EXISTS:colata_cuda>)
+
+# ---- test -------------------------------------------------------------------
+include(CTest)
+if(BUILD_TESTING)
+    include(FetchContent)
+    FetchContent_Declare(googletest
+        URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz
+        URL_HASH SHA256=65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(googletest)
+    include(GoogleTest)
+
+    add_executable(colata_tests_unit tests/unit/smoke_test.cpp)
+    target_link_libraries(colata_tests_unit PRIVATE colata_core GTest::gtest_main)
+    gtest_discover_tests(colata_tests_unit PROPERTIES LABELS unit)
+    # I test GPU (M4) useranno DISCOVERY_MODE PRE_TEST: la build non deve eseguire binari CUDA senza GPU.
+endif()
