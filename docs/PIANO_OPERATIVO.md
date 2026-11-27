@@ -74,7 +74,8 @@ COLATA/
 │   ├── footprint_score.py      # impronta simulata contro impronta reale (metrica di M7)
 │   ├── export_trails.py        # ✅ sentieri dal seed di GeoSentinel (entro un raggio da un punto) → GeoJSON
 │   ├── make_zone.sh            # ✅ ritaglio del DEM attorno ai sentieri + margine, riproiezione, raster dei sentieri
-│   ├── make_scenarios.py       # sorgenti candidate sulla zona (pendenza, quota, distanza dal sentiero) → CSV
+│   ├── make_window.sh          # punto segnalato → finestra dal DEM regionale + sentieri rasterizzati (M8)
+│   ├── make_scenarios.py       # classi di raggio e spessore sul punto segnalato → CSV di scenari
 │   ├── dem_prep.sh             # GeoTIFF → ESRI ASCII con gdal_translate in un container
 │   ├── to_geotiff.sh           # output → GeoTIFF con il sistema di riferimento del DEM
 │   └── plot_scaling.py         # grafici di speedup ed efficienza da results/*.csv
@@ -274,18 +275,20 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
    FetchContent falliva circa una volta su due (`file RENAME ... Permission denied`, file appena estratti bloccati da
    Windows).
 6. **CI** (`.github/workflows/ci.yml`): job `cpu` (preset `cpu-debug` e `cpu-verify` con ctest) e job `docker` (build
-   dell'immagine `run`, che passa dallo stage `build`: test CPU + compilazione CUDA). Scritto, non ancora eseguito: gira
-   al primo push su GitHub.
+   dell'immagine `run`, che passa dallo stage `build`: test CPU + compilazione CUDA). ✅ verde al primo push.
 7. **Dati** (tutto in `data/`, tutto annotato in `docs/data.md`, fonti verificate il 27/11):
    - DEM: **TINITALY 1.1** (10 m, CC BY 4.0) ✅ scelto; GLO-30 scartato perché DSM; DTM LiDAR regionale da verificare;
    - sistema di riferimento comune (D15): **EPSG:32633** ✅;
-   - inventario IFFI di ISPRA per la Calabria (poligoni e tipologia): licenza e download da verificare;
+   - **DEM regionale** (D18): i 17 tile TINITALY della Calabria in un solo GeoTIFF EPSG:32633 a 10 m,
+     `data/dem/calabria/dem.tif` ✅ (comando in `docs/data.md`);
+   - inventario IFFI di ISPRA per la Calabria (poligoni e tipologia) ✅, CC BY-SA 4.0;
    - sentieri: il seed OSM di GeoSentinel (351 `LineString` EPSG:4326, ODbL);
    - zona pilota: **Aspromonte** ✅ (26 sentieri attorno a Montalto, 6,8 milioni di celle), preparata con
      `tools/export_trails.py` e `tools/make_zone.sh` ✅ (comandi e hash in `docs/data.md`);
    - 1–2 eventi di calibrazione: colate (non scivolamenti) con l'area di deposito mappata e una stima della zona di
      distacco. **Scilla 2001 e 2005** (Ciurleo et al., *Landslides* 2021) come candidati principali; Maierato e
-     Cavallerizzo scartati (frane complesse, vedi `docs/data.md`).
+     Cavallerizzo scartati (frane complesse, vedi `docs/data.md`). In M0 c'è la zona d'evento `scilla` con l'impronta
+     IFFI ✅; i poligoni dell'articolo sono prerequisito di M7.
 - **Checkpoint:** come in MASTER_PLAN M0.
 
 ### M1 — Seriale su CPU
@@ -358,22 +361,24 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
   riferimento per le due impronte.
 - **Checkpoint:** come in MASTER_PLAN M7.
 
-### M8 — Scenari sui sentieri
-- **File:** `tools/make_zone.sh` completo, `tools/make_scenarios.py`, `config/pilota.cfg`, uscita GeoTIFF con
+### M8 — Simulazione di una segnalazione
+- **File:** `tools/make_window.sh`, `tools/make_scenarios.py`, `config/pilota.cfg`, uscita GeoTIFF con
   `to_geotiff.sh`.
-- **`make_scenarios.py`:** input DEM della zona e raster dei sentieri; calcola la pendenza; tiene le celle con pendenza
-  nell'intervallo dichiarato (fonte in `docs/model.md`), più alte del sentiero più vicino ed entro la distanza massima
-  a monte; campiona su una griglia di passo dichiarato; per ogni punto una o più classi di raggio e spessore. Scrive il
-  CSV di §2.5 e un riassunto (numero di sorgenti, parametri usati).
-- **Trappole:** scenari che toccano il bordo della zona (`touched_border`) → zona da allargare, non da ignorare;
-  la densità delle sorgenti cambia i conteggi: si dichiara e si prova (MASTER_PLAN M8).
+- **`make_window.sh <lon> <lat> <lato_m>`:** riproietta il punto in EPSG:32633, ritaglia `data/dem/calabria/dem.tif`
+  (`gdal_translate -projwin`, allineato a 10 m, più largo verso valle se serve) e rasterizza i sentieri sulla stessa
+  griglia; stesse uscite di `make_zone.sh` (`dem.asc`, `trails.asc`). Si può scrivere riusando `make_zone.sh`.
+- **`make_scenarios.py`:** input finestra e punto; una sorgente centrata sul punto per ogni classe di raggio e
+  spessore dichiarata (fonte in `docs/model.md`), o il raggio della segnalazione se c'è. Scrive il CSV di §2.5.
+- **Trappole:** scenari che toccano il bordo della finestra (`touched_border`) → finestra da raddoppiare e rilanciare,
+  non da ignorare; un punto in mare o su `nodata` → errore chiaro, non una mappa vuota.
 - **Checkpoint:** come in MASTER_PLAN M8.
 
 ### M9 — Integrazione con GeoSentinel
 - **Prima:** leggere lo schema attuale di GeoSentinel e l'ex ADR-0022 (commit `592bad9`); scrivere un ADR con il
   contratto (tabella dei job, stati, dove finiscono le mappe, come si incrociano i tratti di sentiero in PostGIS).
-- **File:** un lanciatore che prende un job, prepara la zona (`make_zone.sh`, `make_scenarios.py`), lancia `colata`
-  e scrive il risultato; il testo di D16 concordato con l'app.
+- **File:** un lanciatore che prende un job di segnalazione, prepara la finestra (`make_window.sh`,
+  `make_scenarios.py`), lancia `colata` e scrive il risultato con il tempo impiegato; il testo di D16 concordato con
+  l'app.
 - **Checkpoint:** come in MASTER_PLAN M9.
 
 ### M10 — Scalabilità e relazione
@@ -396,9 +401,9 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
 | M0 | Sistema di riferimento comune | quello del DEM scelto, se metrico |
 | M0 | Zona pilota | un gruppo di sentieri di GeoSentinel con versanti ripidi a monte |
 | M0 | Eventi di calibrazione: sono colate? c'è l'area di deposito? | IFFI, PAI, articoli sugli eventi |
-| M0 | Provider cloud e GPU (fp64), architettura CUDA → `CMAKE_CUDA_ARCHITECTURES` | prezzi orari; note di rilascio di CUDA 13 |
+| M4 | Provider cloud e GPU (fp64), architettura CUDA → `CMAKE_CUDA_ARCHITECTURES` | prezzi orari; note di rilascio di CUDA 13 |
 | M1 | Dettagli dell'algoritmo di minimizzazione (il centro resta candidato?) | pubblicazione di Di Gregorio e Serra |
 | M7 | Metrica di confronto delle impronte | letteratura sulla calibrazione dei modelli di colata |
-| M8 | Intervallo di pendenza delle sorgenti, distanza massima a monte, classi di raggio e spessore, `reachThreshold` | letteratura sulle colate; dichiarati in `docs/model.md` |
-| M9 | Schema dei job e dei risultati in GeoSentinel; job a richiesta o mappe precalcolate | codice di GeoSentinel; ADR |
+| M8 | Classi di raggio e spessore della sorgente, lato iniziale della finestra, `reachThreshold` | letteratura sulle colate; dichiarati in `docs/model.md` |
+| M9 | Schema dei job di segnalazione e dei risultati in GeoSentinel; tempo di risposta accettabile | codice di GeoSentinel; ADR |
 | M11 | Quali estensioni | i limiti emersi in M7 |

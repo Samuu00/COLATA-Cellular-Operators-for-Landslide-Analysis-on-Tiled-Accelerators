@@ -32,18 +32,21 @@ set(MPI_CXX_SKIP_MPICXX ON)
 find_package(MPI REQUIRED COMPONENTS CXX)
 
 # ---- colata_core ------------------------------------------------------------
-# ponytail: INTERFACE finché non esiste il primo .cpp in src/; allora diventa
-# add_library(colata_core STATIC ...) e le parole INTERFACE qui sotto diventano PUBLIC.
-add_library(colata_core INTERFACE)
-target_include_directories(colata_core INTERFACE ${PROJECT_SOURCE_DIR}/include)
-target_link_libraries(colata_core INTERFACE OpenMP::OpenMP_CXX MPI::MPI_CXX)
-target_compile_definitions(colata_core INTERFACE
+add_library(colata_core STATIC
+    src/AsciiGrid.cpp
+    src/Config.cpp
+    src/Metrics.cpp
+    src/Simulation.cpp)
+target_include_directories(colata_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(colata_core PUBLIC OpenMP::OpenMP_CXX MPI::MPI_CXX)
+target_compile_definitions(colata_core PUBLIC
     COLATA_REAL_TYPE=${COLATA_REAL}
     $<$<BOOL:${COLATA_CUDA_AWARE_MPI}>:COLATA_CUDA_AWARE_MPI>
     $<$<BOOL:${COLATA_WITH_CUDA}>:COLATA_WITH_CUDA>)
+target_compile_options(colata_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>)
 if(COLATA_VERIFY)
-    target_compile_definitions(colata_core INTERFACE COLATA_VERIFY)
-    target_compile_options(colata_core INTERFACE
+    target_compile_definitions(colata_core PUBLIC COLATA_VERIFY)
+    target_compile_options(colata_core PUBLIC
         $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>
         $<$<COMPILE_LANGUAGE:CUDA>:--fmad=false -Xcompiler=-ffp-contract=off>)
 endif()
@@ -71,8 +74,18 @@ if(BUILD_TESTING)
     FetchContent_MakeAvailable(googletest)
     include(GoogleTest)
 
-    add_executable(colata_tests_unit tests/unit/smoke_test.cpp)
+        add_executable(colata_tests_unit
+        tests/unit/minimization_test.cpp
+        tests/unit/model_cell_test.cpp
+        tests/unit/synthetic_test.cpp
+        tests/unit/ascii_grid_test.cpp
+        tests/unit/config_test.cpp)
     target_link_libraries(colata_tests_unit PRIVATE colata_core GTest::gtest_main)
     gtest_discover_tests(colata_tests_unit PROPERTIES LABELS unit)
+
+    add_executable(colata_tests_regression tests/regression/pilota_test.cpp)
+    target_link_libraries(colata_tests_regression PRIVATE colata_core GTest::gtest_main)
+    target_compile_definitions(colata_tests_regression PRIVATE COLATA_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+    gtest_discover_tests(colata_tests_regression PROPERTIES LABELS regression)
     # I test GPU (M4) useranno DISCOVERY_MODE PRE_TEST: la build non deve eseguire binari CUDA senza GPU.
 endif()

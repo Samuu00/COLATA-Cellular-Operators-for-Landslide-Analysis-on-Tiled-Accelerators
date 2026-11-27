@@ -10,9 +10,10 @@ Usa solo dati aperti raccolti da noi.
 > milestone e checkpoint; il dettaglio di cartelle, file e firme è in [`PIANO_OPERATIVO.md`](PIANO_OPERATIVO.md).
 > Un task si chiude quando passano tutti i suoi checkpoint; poi chiedi la review ("review <task>").
 >
-> **Stato (27/11/2026):** M0 quasi chiusa. Fatti: scheletro CMake con le correzioni della review, toolkit CUDA 13.3,
-> Docker (Dockerfile e CI scritti), repository git in `/root/COLATA`, DEM TINITALY e zona pilota Aspromonte in `data/`.
-> Mancano: primo commit e push (CI mai eseguita), poligoni degli eventi di calibrazione (Scilla 2001/2005), IFFI.
+> **Stato (27/11/2026):** M0 chiusa. Fatti: scheletro CMake con le correzioni della review, toolkit CUDA 13.3,
+> Docker e CI (verde al primo push), DEM TINITALY regionale, zona pilota Aspromonte, IFFI Calabria e zona d'evento
+> Scilla (impronta IFFI) in `data/`. Caso d'uso: simulare una frana segnalata (§2.2). Rimandati a prima di M7:
+> poligoni pubblicati di Scilla 2001/2005. Prossima: M1.
 > Nato dalla vecchia M10 di GeoSentinel (C++ con MPI + pthread, ritirata il 26/11), ripensato per GPU.
 
 ---
@@ -39,9 +40,10 @@ Docker Desktop. CPU: Ryzen 5 5600 (6 core, 12 thread). Quindi:
 
 ## 1. Obiettivo e cosa non è
 
-**Obiettivo:** per una zona di sentieri, simulare molte colate possibili che partono dai versanti a monte e dire
-**quali celle, e quindi quali tratti di sentiero, possono essere raggiunte**, da quante sorgenti e con che spessore.
-Il risultato va a GeoSentinel. Per ogni simulazione: spessore finale, spessore massimo per cella (invasione),
+**Obiettivo:** quando su GeoSentinel viene **segnalata una frana** in un punto qualunque della Calabria, simulare in
+pochi secondi le colate che possono partire da lì e dire **quali celle, e quindi quali tratti di sentiero, possono
+essere raggiunte**, sotto ipotesi dichiarate su raggio e spessore della sorgente (§2.2). Il risultato torna a
+GeoSentinel. Per ogni simulazione: spessore finale, spessore massimo per cella (invasione),
 metriche (massa, deflusso totale, celle attive, tempi). Il tutto deve essere:
 - **corretto**: supera i test del modello (casi a mano, conservazione della massa, casi sintetici, simmetria) e
   riproduce in modo misurato le impronte di colate reali calabresi usate per la calibrazione;
@@ -49,10 +51,11 @@ metriche (massa, deflusso totale, celle attive, tempi). Il tutto deve essere:
 - **misurato**: speedup e scalabilità documentati.
 
 **Non è:**
-- **un sistema di allerta** né una previsione: non dice *quando* né *se* una colata avverrà;
+- **un sistema di allerta** né una previsione: non dice *quando* né *se* una colata avverrà, né che la frana
+  segnalata si muoverà; dice dove potrebbe arrivare se lo fa;
 - **una probabilità**: la frazione di scenari che raggiunge un tratto dipende da come si scelgono le sorgenti. È un
   indice di **raggiungibilità sotto ipotesi dichiarate** e GeoSentinel deve presentarlo così (D16);
-- **un modello d'innesco** (suscettibilità): le sorgenti si scelgono con regole geometriche semplici e dichiarate (§2.2).
+- **un modello d'innesco** (suscettibilità): la sorgente è il punto segnalato, non la sceglie il modello.
 
 ---
 
@@ -87,23 +90,24 @@ modello (energia, run-up, erosione…) si fa in M11, con equazioni e fonte in `d
 **Scelta di COLATA (D7):** σ1 scrive sempre tutti e 4 i deflussi, zeri compresi, così il reset diventa superfluo;
 σ2 legge gli entranti dai vicini (gather) in un ordine fisso, senza operazioni atomiche.
 
-### 2.2 Scenari sui sentieri (il caso d'uso)
-- **Zona di studio:** un ritaglio del DEM attorno a un gruppo di sentieri di GeoSentinel, con un margine a monte
-  abbastanza largo da contenere le sorgenti e la loro corsa. Gli strumenti la preparano (D14); il simulatore vede solo
-  griglie.
-- **Sorgenti candidate** (regole geometriche, non suscettibilità): celle con pendenza in un intervallo dichiarato,
-  più in alto del sentiero ed entro una distanza orizzontale massima a monte, campionate su una griglia regolare
-  per limitarne il numero. Soglie di pendenza da **letteratura sulle colate, citata**, non inventate.
-- **Scenario** = sorgente (centro, raggio, spessore iniziale) + parametri (`p_r`, `p_ε` dalla calibrazione). Poche
-  classi di spessore e raggio, dichiarate come ipotesi.
-- **Risultato aggregato** sulla zona: per ogni cella il **numero di scenari** che la raggiungono (`hMax > h_soglia`)
-  e lo spessore massimo su tutti gli scenari; per ogni scenario: se tocca il sentiero, quante celle di sentiero, se
-  ha raggiunto il bordo della zona (allora il margine era troppo stretto: si allarga e si rilancia).
+### 2.2 Segnalazione: dove può arrivare (il caso d'uso)
+- **Ingresso:** un punto (lon, lat) segnalato su GeoSentinel, eventualmente con una stima dell'estensione.
+- **Finestra:** dal DEM regionale della Calabria (EPSG:32633, 10 m, preparato una volta in M0) gli strumenti
+  ritagliano una finestra attorno al punto, più larga verso valle, e rasterizzano i sentieri sulla stessa griglia
+  (D14, D18). Il simulatore vede solo griglie.
+- **Scenari** = sorgente centrata sul punto con poche **classi di raggio e spessore** dichiarate come ipotesi (da
+  letteratura sulle colate, citata) + parametri (`p_r`, `p_ε` dalla calibrazione, M7). Se la segnalazione porta
+  un'estensione, il raggio si prende da lì.
+- **Risultato:** per ogni cella il **numero di scenari** che la raggiungono (`hMax > h_soglia`) e lo spessore
+  massimo; per ogni scenario se tocca un sentiero e quante celle di sentiero. Se uno scenario raggiunge il bordo
+  della finestra, la finestra era stretta: si allarga e si rilancia.
 - I conteggi sono interi: la somma tra i rank è esatta e deterministica.
+- **Tempo di risposta** misurato (M9, M10): una segnalazione è utile se il risultato arriva in secondi o minuti.
 
 ### 2.3 Calibrazione su colate reali
 - Eventi calabresi documentati come **colate** con l'area di deposito mappata (inventario IFFI di ISPRA, PAI,
-  letteratura). Candidati da verificare: Maierato (2010), Cavallerizzo (2005).
+  letteratura). Scelti: Scilla 2001 e 2005 (Ciurleo et al. 2021) e i colamenti rapidi IFFI; Maierato e Cavallerizzo
+  scartati (frane complesse, `docs/data.md`).
 - Per ogni evento: sorgente dalla mappa (zona di distacco e spessore stimato), ensemble su una griglia di `p_r` e
   `p_ε`, confronto tra impronta simulata e impronta reale con una **metrica dichiarata e citata** (per esempio
   l'indice di Jaccard `|S∩R| / |S∪R|`).
@@ -129,9 +133,9 @@ modello (energia, run-up, erosione…) si fa in M11, con equazioni e fonte in `d
 
 - **Due modi di parallelismo:**
   - **scenari (ensemble)**: ogni rank prende gli scenari `i ≡ rank (mod P)` e li simula sulla zona intera; nessun
-    halo. È il caso d'uso principale (sentieri e calibrazione) e scala quasi perfettamente.
+    halo. È il caso d'uso principale (classi di una segnalazione e calibrazione) e scala quasi perfettamente.
   - **dominio**: una simulazione grande divisa tra le GPU, a strisce di righe. Serve quando la zona non sta in una
-    GPU (Calabria a 10 m: circa 150 milioni di celle, quasi 10 GB in `double`) e per le misure di scalabilità.
+    GPU (Calabria a 10 m: riquadro di 337 milioni di celle, 164 milioni valide; circa 2,7 GB per ogni griglia in `double`) e per le misure di scalabilità.
 - **Un processo MPI per GPU.** GPU scelta con il rank locale (`MPI_Comm_split_type(MPI_COMM_TYPE_SHARED)`),
   `cudaSetDevice` prima di qualsiasi altra chiamata CUDA.
 - **Decomposizione a strisce di righe:** in row-major le righe di halo sono contigue, niente impacchettamento. Halo
@@ -164,6 +168,7 @@ modello (energia, run-up, erosione…) si fa in M11, con equazioni e fonte in `d
 | D15 | **Un solo sistema di riferimento metrico** per tutti i dati (da fissare in M0, es. EPSG:32633) | Celle quadrate in metri; niente riproiezioni nel simulatore |
 | D16 | **I risultati sono raggiungibilità sotto ipotesi, mai probabilità né allerta** | È un'app per la sicurezza: l'interpretazione sbagliata è il rischio maggiore |
 | D17 | **Golden test nostro**: la prima esecuzione verificata della zona pilota diventa il riferimento di regressione | Non c'è un codice esterno da eguagliare |
+| D18 | **Un DEM regionale unico** (Calabria, EPSG:32633, 10 m, GeoTIFF a tile compresso), riproiettato una volta; per ogni segnalazione si ritaglia solo la finestra | Il ritaglio costa meno di un secondo; nessuna riproiezione per richiesta |
 
 ---
 
@@ -174,15 +179,16 @@ Ogni milestone ha checkpoint; il dettaglio dei file è nel piano operativo (stes
 ### M0 — Ambiente e dati (gate)
 - WSL2 Ubuntu con GCC, CMake, OpenMPI, CUDA toolkit (solo per compilare), Python con numpy. ✅
 - Scheletro CMake con preset CPU e CUDA. ✅
-- Integrazione WSL di Docker Desktop; immagine di sviluppo e immagine di esecuzione su base `nvidia/cuda` 13.3.
-- Repository git in `/root/COLATA` ✅ (piani in `docs/`); CI scritta, eseguita al primo push (da fare).
+- Integrazione WSL di Docker Desktop; immagine di sviluppo e immagine di esecuzione su base `nvidia/cuda` 13.3. ✅
+- Repository git in `/root/COLATA` ✅ (piani in `docs/`); CI verde al primo push (`a3b41d6`) ✅.
 - **Dati:** DEM TINITALY 1.1 ✅ (CC BY 4.0); sistema di riferimento EPSG:32633 ✅; sentieri da GeoSentinel ✅;
-  **zona pilota Aspromonte** ✅; inventario IFFI (licenza e download da verificare); **eventi di calibrazione**: Scilla
-  2001 e 2005 scelti, poligoni di innesco e deposito ancora da recuperare.
+  **zona pilota Aspromonte** ✅; **DEM regionale della Calabria** (D18, 17 tile TINITALY); inventario IFFI Calabria ✅
+  (CC BY-SA 4.0); **zona d'evento Scilla** ✅ con
+  l'impronta dei 2 colamenti rapidi IFFI (non datati, 143–376 m: **non** sono le colate di Ciurleo 2001/2005, che
+  partono a circa 560 m). I poligoni pubblicati di Scilla 2001/2005 non sono pubblici: diventano prerequisito di M7.
 - **Checkpoint:** `cmake --preset cpu-debug && cmake --build --preset cpu-debug && ctest --preset cpu-debug` verde ✅;
   il preset CUDA compila ✅; `docker run` funziona da WSL ✅; `docs/data.md` elenca ogni dataset con fonte, licenza,
-  risoluzione e sistema di riferimento (manca la licenza IFFI); DEM della zona pilota in `data/` in ESRI ASCII ✅, DEM
-  degli eventi (aspetta i poligoni di Scilla).
+  risoluzione e sistema di riferimento ✅; DEM della zona pilota ✅ e della zona d'evento Scilla ✅ in `data/` in ESRI ASCII.
 
 ### M1 — Versione seriale su CPU, corretta
 - Griglia, lettura e scrittura ESRI ASCII, funzioni di cella σ1/σ2, ciclo dei passi, metriche.
@@ -219,29 +225,33 @@ Ogni milestone ha checkpoint; il dettaglio dei file è nel piano operativo (stes
 - **Checkpoint:** per ognuna un prima/dopo su Nsight Compute; si tiene solo ciò che migliora e resta corretto.
 
 ### M7 — Calibrazione su colate reali
+- **Prerequisito (da M0):** poligoni di innesco e deposito di Scilla 2001 e 2005, dal PDF di Ciurleo et al. 2021
+  (figure da digitalizzare) o dagli autori (Università Mediterranea di Reggio Calabria); preparati con
+  `tools/make_zone.sh` come la zona `scilla`. Senza questi, M7 si fa sulla sola impronta IFFI e lo si dichiara.
 - Ensemble su una griglia di `p_r`, `p_ε` (e spessore della sorgente se incerto) per gli eventi di M0; metrica di
   confronto dichiarata e citata (§2.3).
 - **Checkpoint:** parametri scelti su un evento e controllati sull'altro; valori, metrica e limiti in
   `docs/validation.md`.
 
-### M8 — Scenari sui sentieri
-- `tools/make_scenarios.py` (sorgenti candidate sulla zona, §2.2), modo scenari con conteggi per cella, mappe di
-  raggiungibilità, elenco dei tratti di sentiero raggiunti.
-- **Checkpoint:** zona pilota con tutte le sorgenti candidate; nessuno scenario tocca il bordo della zona; mappa
-  di raggiungibilità in GeoTIFF; il risultato non cambia (nei conteggi) raddoppiando la densità delle sorgenti oltre
-  una soglia dichiarata, oppure il limite è scritto.
+### M8 — Simulazione di una segnalazione
+- `tools/make_window.sh` (punto → finestra dal DEM regionale + sentieri rasterizzati), `tools/make_scenarios.py`
+  (classi di raggio e spessore sul punto, §2.2), modo scenari con conteggi per cella, mappa di raggiungibilità,
+  elenco dei tratti di sentiero raggiunti; allargamento automatico della finestra se uno scenario tocca il bordo.
+- **Checkpoint:** 3 punti di prova (uno nella zona pilota, uno a Scilla, uno vicino al confine della regione o al
+  mare) danno una mappa in GeoTIFF; nessuno scenario finisce sul bordo della finestra; sul punto di Scilla
+  l'impronta si confronta con quella IFFI; tempo dal punto alla mappa misurato su CPU.
 
 ### M9 — Integrazione con GeoSentinel
-- Il database come contratto: GeoSentinel inserisce un job (zona, versione dei sentieri, parametri), COLATA lo esegue
-  e scrive mappe e tratti raggiunti, GeoSentinel incrocia con i sentieri in PostGIS. Base: ex ADR-0022 di
+- Il database come contratto: GeoSentinel inserisce un job (punto segnalato, ora, eventuale estensione), COLATA lo
+  esegue e scrive mappa e tratti raggiunti, GeoSentinel incrocia con i sentieri in PostGIS. Base: ex ADR-0022 di
   GeoSentinel (commit `592bad9`). Schema da definire con quello reale di GeoSentinel.
-- **Checkpoint:** un job della zona pilota passa da GeoSentinel a COLATA e ritorno senza passi a mano; l'app mostra il
-  risultato con il testo di D16.
+- **Checkpoint:** una segnalazione fatta nell'app passa a COLATA e torna come mappa senza passi a mano; l'app mostra
+  il risultato con il testo di D16; tempo dalla segnalazione alla mappa misurato.
 
 ### M10 — Scalabilità in cloud e relazione
-- Strong scaling (dominio fisso grande: Calabria a 30 m, circa 16,7 milioni di celle, o a 10 m, oppure un dominio
+- Strong scaling (dominio fisso grande: Calabria a 30 m, circa 37 milioni di celle nel riquadro, o a 10 m, oppure un dominio
   sintetico) e weak scaling su una macchina con più GPU; throughput del modo scenari (scenari all'ora per GPU);
-  confronto tra CPU, una GPU e più GPU; legge di Amdahl.
+  **latenza di una segnalazione** (dal punto alla mappa, finestra tipica) su CPU, una GPU e più GPU; legge di Amdahl.
 - **Checkpoint:** `docs/performance.md` con tabelle, grafici, configurazione delle macchine e costo delle ore usate.
 
 ### M11 — Estensioni del modello (facoltative)
