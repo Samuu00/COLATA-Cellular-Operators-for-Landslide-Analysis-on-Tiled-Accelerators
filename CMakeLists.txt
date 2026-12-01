@@ -74,18 +74,23 @@ if(BUILD_TESTING)
     FetchContent_MakeAvailable(googletest)
     include(GoogleTest)
 
-        add_executable(colata_tests_unit
+    add_executable(colata_tests_unit
         tests/unit/minimization_test.cpp
         tests/unit/model_cell_test.cpp
         tests/unit/synthetic_test.cpp
         tests/unit/ascii_grid_test.cpp
-        tests/unit/config_test.cpp)
+        tests/unit/config_test.cpp
+        tests/unit/cli_test.cpp)
+    add_dependencies(colata_tests_unit colata)
+    target_compile_definitions(colata_tests_unit PRIVATE COLATA_BIN="$<TARGET_FILE:colata>")
     target_link_libraries(colata_tests_unit PRIVATE colata_core GTest::gtest_main)
     gtest_discover_tests(colata_tests_unit PROPERTIES LABELS unit)
 
     add_executable(colata_tests_regression tests/regression/pilota_test.cpp)
     target_link_libraries(colata_tests_regression PRIVATE colata_core GTest::gtest_main)
-    target_compile_definitions(colata_tests_regression PRIVATE COLATA_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+    target_compile_definitions(colata_tests_regression PRIVATE COLATA_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
+        COLATA_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/regression/synthetic"
+        COLATA_CONFIG_DIR="${PROJECT_SOURCE_DIR}/config")
     gtest_discover_tests(colata_tests_regression PROPERTIES LABELS regression)
     # I test GPU (M4) useranno DISCOVERY_MODE PRE_TEST: la build non deve eseguire binari CUDA senza GPU.
 endif()

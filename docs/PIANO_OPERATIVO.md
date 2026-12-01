@@ -21,6 +21,7 @@ COLATA/
 │   └── README.md               # come costruire e lanciare le immagini, in locale e in cloud
 ├── config/
 │   ├── pilota.cfg              # zona pilota: dem, trails, scenarios, steps, p_r, p_epsilon, output…
+│   ├── reference.cfg           # ✅ caso di regressione (golden di M1)
 │   └── calibrazione.cfg        # evento di calibrazione: dem, source, griglia di parametri
 ├── include/colata/
 │   ├── Real.hpp                # using Real (double/float da CMake), COLATA_HD = __host__ __device__ o vuoto
@@ -49,17 +50,17 @@ COLATA/
 │   ├── DeviceSelect.cpp
 │   ├── CudaBackend.cu          # ✅ (kernel vuoto) → kernel σ1, σ2, riduzioni, copie dell'halo
 │   ├── Metrics.cpp
-│   └── main.cpp                # ✅ (stub) → colata run --config … [--backend cpu|cuda] [--mode domain|scenarios]
+│   └── main.cpp                # ✅ colata run --config … (mode = domain) → --backend cpu|cuda in M4, mode = scenarios in M3
 ├── tests/
 │   ├── unit/                   # GoogleTest, senza MPI né GPU
-│   │   ├── smoke_test.cpp      # ✅ si cancella col primo test vero
 │   │   ├── minimization_test.cpp
 │   │   ├── model_cell_test.cpp
 │   │   ├── synthetic_test.cpp  # piano inclinato, conca, simmetria (su griglie piccole generate nel test)
 │   │   ├── ascii_grid_test.cpp
 │   │   ├── scenario_test.cpp
 │   │   ├── decomposition_test.cpp
-│   │   └── config_test.cpp
+│   │   ├── config_test.cpp
+│   │   └── cli_test.cpp        # l'eseguibile vero, dal config alle griglie
 │   ├── mpi/                    # lanciati da CTest con mpirun -np 1, 2, 3, 4
 │   │   ├── halo_test.cpp
 │   │   ├── determinism_test.cpp
@@ -69,6 +70,7 @@ COLATA/
 │   └── regression/
 │       └── pilota_test.cpp     # confronto con il golden in data/reference/ (saltato se i dati mancano)
 ├── tools/
+│   ├── make_reference.py       # ✅ ritaglio del DEM + sorgente a disco per il golden
 │   ├── make_synthetic.py       # piano inclinato, cono, conca, dominio grande per lo scaling
 │   ├── compare_grids.py        # differenza massima, celle diverse, uguaglianza byte per byte
 │   ├── footprint_score.py      # impronta simulata contro impronta reale (metrica di M7)
@@ -98,7 +100,7 @@ COLATA/
 **Target CMake:**
 | Target | Tipo | Dipende da | Note |
 |---|---|---|---|
-| `colata_core` | libreria statica (oggi `INTERFACE`, finché non c'è un `.cpp`) | OpenMP, MPI::MPI_CXX | tutto tranne `CudaBackend.cu` e `main.cpp` |
+| `colata_core` | libreria statica | OpenMP, MPI::MPI_CXX | tutto tranne `CudaBackend.cu` e `main.cpp` |
 | `colata_cuda` | libreria statica | `colata_core`, runtime CUDA | solo con `COLATA_WITH_CUDA=ON` |
 | `colata` | eseguibile | `colata_core` (+ `colata_cuda`) | `main.cpp` |
 | `colata_tests_*` | eseguibili di test | GoogleTest (FetchContent) | registrati in CTest con etichette `unit`, `mpi`, `gpu`, `regression` |
@@ -125,7 +127,7 @@ using Real = COLATA_REAL_TYPE;                      // double di default
 struct Grid {
     int globalRows, cols;          // dominio intero
     int firstRow, localRows;       // righe di proprietà del rank (modo scenari: tutto il dominio)
-    Real cellSize, nodata;
+    Real cellSize, nodata;         // nodata interno = lowest(Real), non quello del DEM (z − sorgente non può raggiungerlo)
     COLATA_HD int idx(int localRow, int col) const;  // localRow in [-1, localRows], memoria row-major con halo
     COLATA_HD bool isInside(int globalRow, int col) const;
 };
@@ -170,7 +172,7 @@ concept ModelBackend = requires(B b, const Grid& g, const ModelParams& p) {
 };
 // Gli intervalli di righe servono alla sovrapposizione: prima i bordi, poi l'interno (M5).
 ```
-- `CpuBackend`: `std::vector<Real>` con halo; `#pragma omp parallel for` sulle righe; le riduzioni con
+- `CpuBackend`: `std::vector<Real>` con halo; `#pragma omp parallel for` sulle righe; σ1 somma già i deflussi per riga (`rowOut_`); le riduzioni con
   `reduction(+:...)` **solo** nelle build veloci; nella build di verifica la somma della massa si fa in ordine fisso
   (per riga, poi tra le righe) per avere lo stesso risultato con qualsiasi numero di thread.
 - `CudaBackend`: un thread per cella, blocchi 2D (es. 32×8); i kernel chiamano le stesse funzioni di cella;
@@ -216,7 +218,7 @@ struct RunConfig {
     std::filesystem::path source;                   // solo Domain: griglia dello spessore iniziale
     std::filesystem::path scenarios;                // solo Scenarios: CSV (sotto)
 };
-RunConfig loadConfig(const std::filesystem::path&, int argc, char** argv);   // gli argomenti sovrascrivono il file
+RunConfig loadConfig(const std::filesystem::path&, const KeyValues& overrides);   // overrides: argomenti, vincono sul file
 
 // Scenario.hpp
 struct Scenario { int id; double x, y; Real radius, thickness; ModelParams params; };   // x, y nel sistema del DEM (D15)
@@ -308,7 +310,7 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
     6,8 milioni di celle per migliaia di passi in seriale renderebbero il test troppo lento.
 - **Trappole:** la sorgente si sottrae dalla quota **prima** del primo passo; bordi e `nodata` come vicini non
   validi; il golden si rigenera solo con un motivo scritto (cambio voluto del modello).
-- **Checkpoint:** come in MASTER_PLAN M1.
+- **Checkpoint:** come in MASTER_PLAN M1. ✅
 
 ### M2 — OpenMP
 - **File:** `CpuBackend.hpp` (pragma sui due processi), opzione per il numero di thread.
@@ -345,7 +347,8 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
 
 ### M6 — Ottimizzazioni misurate
 - **Rettangolo attivo:** righe e colonne con `h > p_ε`, allargato di 1 per passo e ricalcolato con una riduzione ogni
-  N passi; i kernel lavorano solo lì, l'halo si scambia sempre. Nel modo scenari è la prima da provare.
+  N passi; i kernel lavorano solo lì, l'halo si scambia sempre. Fuori dal rettangolo `h` e `hNext` vanno tenuti uguali
+  (oggi lo sono perché σ2 riscrive tutte le celle) e i deflussi azzerati (D7). Nel modo scenari è la prima da provare.
 - **Più scenari per GPU:** se una colata usa poco della GPU, più scenari in parallelo (stream diversi o un indice di
   scenario nel kernel). Solo se il profilo mostra la GPU poco occupata.
 - **Fusione σ1+σ2:** tile in shared memory con 2 celle di bordo; ogni thread ricalcola i deflussi dei vicini verso
@@ -402,7 +405,7 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
 | M0 | Zona pilota | un gruppo di sentieri di GeoSentinel con versanti ripidi a monte |
 | M0 | Eventi di calibrazione: sono colate? c'è l'area di deposito? | IFFI, PAI, articoli sugli eventi |
 | M4 | Provider cloud e GPU (fp64), architettura CUDA → `CMAKE_CUDA_ARCHITECTURES` | prezzi orari; note di rilascio di CUDA 13 |
-| M1 | Dettagli dell'algoritmo di minimizzazione (il centro resta candidato?) | pubblicazione di Di Gregorio e Serra |
+| M1 | Dettagli dell'algoritmo di minimizzazione (il centro resta candidato?) | ✅ il centro **può** essere eliminato, come nel piano: così fa un'implementazione pubblica di SCIDDICA-T ([teledon, `sciddicaT_naive.cu`](https://github.com/teledon/Tiled_Algorithms_for_Flow-based_Stencil_Computation/blob/main/code/sciddicaT_naive.cu)). È codice, non l'articolo di Di Gregorio e Serra (1999), ancora da leggere per `docs/model.md` |
 | M7 | Metrica di confronto delle impronte | letteratura sulla calibrazione dei modelli di colata |
 | M8 | Classi di raggio e spessore della sorgente, lato iniziale della finestra, `reachThreshold` | letteratura sulle colate; dichiarati in `docs/model.md` |
 | M9 | Schema dei job di segnalazione e dei risultati in GeoSentinel; tempo di risposta accettabile | codice di GeoSentinel; ADR |

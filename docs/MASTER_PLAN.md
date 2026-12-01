@@ -10,10 +10,12 @@ Usa solo dati aperti raccolti da noi.
 > milestone e checkpoint; il dettaglio di cartelle, file e firme è in [`PIANO_OPERATIVO.md`](PIANO_OPERATIVO.md).
 > Un task si chiude quando passano tutti i suoi checkpoint; poi chiedi la review ("review <task>").
 >
-> **Stato (27/11/2026):** M0 chiusa. Fatti: scheletro CMake con le correzioni della review, toolkit CUDA 13.3,
+> **Stato (02/12/2026):** M0 e M1 chiuse. M0 (27/11): scheletro CMake con le correzioni della review, toolkit CUDA 13.3,
 > Docker e CI (verde al primo push), DEM TINITALY regionale, zona pilota Aspromonte, IFFI Calabria e zona d'evento
 > Scilla (impronta IFFI) in `data/`. Caso d'uso: simulare una frana segnalata (§2.2). Rimandati a prima di M7:
-> poligoni pubblicati di Scilla 2001/2005. Prossima: M1.
+> poligoni pubblicati di Scilla 2001/2005. M1 (01/12): checkpoint verdi nei preset CPU, ASan/UBSan puliti, immagine
+> Docker `run` costruita e provata, golden in `data/reference/` (parametri non calibrati).
+> Prossima: M2.
 > Nato dalla vecchia M10 di GeoSentinel (C++ con MPI + pthread, ritirata il 26/11), ripensato per GPU.
 
 ---
@@ -83,9 +85,12 @@ il confronto non è con il loro codice ma con i test e con le colate reali.
 2. Tutte le celle candidate; si ripete: `media = (m + Σ uᵢ candidate) / numero di candidate`; si eliminano le
    candidate con `uᵢ ≥ media`; finché non se ne elimina nessuna.
 3. Per ogni vicino rimasto: `fₙ = (media − uₙ) · p_r`; per gli eliminati `fₙ = 0`.
+4. Se per arrotondamento `Σ fₙ > m`, i deflussi si scalano di `m / Σ fₙ` (in aritmetica esatta non succede): tiene `h ≥ 0`
+   anche con `p_ε = 0`, a meno di un residuo sotto la precisione di `h`.
 
-Da verificare sulla pubblicazione prima di scriverlo: se il centro resta sempre tra le candidate. Ogni modifica al
-modello (energia, run-up, erosione…) si fa in M11, con equazioni e fonte in `docs/model.md`.
+Anche il centro può essere eliminato: lo conferma un'implementazione pubblica di SCIDDICA-T (PIANO_OPERATIVO §4);
+resta da leggere la pubblicazione, prima di scrivere `docs/model.md`. Ogni modifica al modello (energia, run-up,
+erosione…) si fa in M11, con equazioni e fonte in `docs/model.md`.
 
 **Scelta di COLATA (D7):** σ1 scrive sempre tutti e 4 i deflussi, zeri compresi, così il reset diventa superfluo;
 σ2 legge gli entranti dai vicini (gather) in un ordine fisso, senza operazioni atomiche.
@@ -194,7 +199,7 @@ Ogni milestone ha checkpoint; il dettaglio dei file è nel piano operativo (stes
 - Griglia, lettura e scrittura ESRI ASCII, funzioni di cella σ1/σ2, ciclo dei passi, metriche.
 - **Checkpoint:** minimizzazione su 6 casi calcolati a mano; massa conservata (errore relativo < 1e-12 a ogni
   passo); piano inclinato: la colata scende e non risale; conca: il materiale si ferma dentro; sorgente simmetrica
-  su DEM simmetrico: risultato simmetrico; zona pilota con una sorgente: output salvato come golden (D17).
+  su DEM simmetrico: risultato simmetrico; zona pilota con una sorgente: output salvato come golden (D17). ✅
 
 ### M2 — Multi-core: OpenMP
 - Lanciatore OpenMP sui due processi; nessuna modifica alle funzioni di cella.

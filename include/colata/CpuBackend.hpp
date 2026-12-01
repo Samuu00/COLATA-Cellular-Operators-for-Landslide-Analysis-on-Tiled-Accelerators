@@ -1,0 +1,136 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <span>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#include "Grid.hpp"
+#include "Metrics.hpp"
+#include "Model.hpp"
+#include "Neighborhood.hpp"
+#include "Params.hpp"
+
+namespace colata{
+    class CpuBackend{
+        private:
+            Real nodata_;
+            std::vector<Real> z_, h_, hNext_, hMax_;
+            std::array<std::vector<Real>, kNeighbors> o_;
+            std::vector<double> rowOut_;  // Σ dei deflussi per riga, scritta da σ1: la riduzione non rilegge i deflussi
+
+            // Controllo attivo anche in Release: una misura sbagliata qui è una scrittura fuori dai limiti.
+            static void checkSizes(const Grid& g, std::size_t a, std::size_t b){
+                if(a != static_cast<std::size_t>(g.localRows) * g.cols || b != a)
+                    throw std::invalid_argument("CpuBackend: i campi non hanno localRows · cols elementi");
+            }
+
+        public:
+            explicit CpuBackend(const Grid& g)
+            :   nodata_(g.nodata),
+                z_(g.storageSize(), g.nodata),
+                h_(g.storageSize(), Real(0)),
+                hNext_(g.storageSize(), Real(0)),
+                hMax_(g.storageSize(), Real(0)),
+                rowOut_(static_cast<std::size_t>(g.localRows), 0.0) {
+                for (auto& o : o_) o.assign(g.storageSize(), Real(0));
+            }
+
+        void upload(const Grid& g, std::span<const Real> z, std::span<const Real> h){
+            checkSizes(g, z.size(), h.size());
+            std::fill(rowOut_.begin(), rowOut_.end(), 0.0);
+            for(int r = 0; r < g.localRows; ++r){
+                const auto src = static_cast<std::size_t>(r) * g.cols;
+                std::copy_n(z.begin() + src, g.cols, z_.begin() + g.idx(r, 0));
+                std::copy_n(h.begin() + src, g.cols, h_.begin() + g.idx(r, 0));
+                std::copy_n(h.begin() + src, g.cols, hMax_.begin() + g.idx(r, 0));
+            }
+        }
+
+        void computeOutflows(const Grid& g, const ModelParams& p, int rowBegin, int rowEnd){
+            for(int r = rowBegin; r < rowEnd; ++r){
+                double rowOut = 0;
+                for(int c = 0; c < g.cols; ++c){
+                    const int i = g.idx(r, c);
+                    Outflows out{{Real(0), Real(0), Real(0), Real(0)}};
+
+                    // Quasi tutte le celle sono vuote: si evita di leggere i vicini. Il risultato è lo stesso (σ1 darebbe zero).
+                    if(h_[i] > p.p_epsilon && z_[i] != nodata_){
+                        CellView v{};
+                        v.z0 = z_[i];
+                        v.h0 = h_[i];
+                        for(int n = 0; n < kNeighbors; ++n){
+                            const int cc = c + dCol(n);
+
+                            // Le righe fuori dal dominio sono halo con z = nodata: basta controllare le colonne.
+                            bool ok = cc >= 0 && cc < g.cols;
+                            const int j = ok ? g.idx(r + dRow(n), cc) : i;
+                            ok = ok && z_[j] != nodata_;
+                            v.zN[n] = ok ? z_[j] : Real(0);
+                            v.hN[n] = ok ? h_[j] : Real(0);
+                            v.validN[n] = ok;
+                        }
+
+                        out = colata::computeOutflows(v, p);
+                        for(int n = 0; n < kNeighbors; ++n) rowOut += out.o[n];
+                    }
+
+                    for(int n = 0; n < kNeighbors; ++n) o_[n][i] = out.o[n];
+                }
+                rowOut_[r] = rowOut;
+            }
+        }
+
+        void updateThickness(const Grid& g, int rowBegin, int rowEnd){
+            for(int r = rowBegin; r < rowEnd; ++r){
+                for(int c = 0; c < g.cols; ++c){
+                    const int i = g.idx(r, c);
+                    Real outgoing[kNeighbors], incoming[kNeighbors];
+                    for(int n = 0; n < kNeighbors; ++n){
+                        outgoing[n] = o_[n][i];
+                        const int cc = c + dCol(n);
+                        incoming[n] = (cc >= 0 && cc < g.cols) ? o_[opposite(n)][g.idx(r + dRow(n), cc)] : Real(0);
+                    }
+                    const Real h = colata::updateThickness(h_[i], outgoing, incoming);
+                    hNext_[i] = h;
+                    hMax_[i] = std::max(hMax_[i], h);
+                }
+            }
+        }
+
+        void swapThickness(){ std::swap(h_, hNext_); }
+
+        StepTotals reduce(const Grid& g, const ModelParams& p) const {
+            StepTotals t;
+            for(int r = 0; r < g.localRows; ++r){
+                double rowMass = 0;
+                long rowActive = 0;
+                for(int c = 0; c < g.cols; ++c){
+                    const int i = g.idx(r, c);
+                    if(h_[i] == 0 || z_[i] == nodata_) continue;
+                    rowMass += h_[i];
+                    if(h_[i] > p.p_epsilon) ++rowActive;
+                }
+
+                t.mass += rowMass;
+                t.totalOutflow += rowOut_[r];
+                t.activeCells += rowActive;
+            }
+
+            return t;
+        }
+
+        void download(const Grid& g, std::span<Real> h, std::span<Real> hMax) const {
+            checkSizes(g, h.size(), hMax.size());
+            for (int r = 0; r < g.localRows; ++r) {
+                const auto dst = static_cast<std::size_t>(r) * g.cols;
+                std::copy_n(h_.begin() + g.idx(r, 0), g.cols, h.begin() + dst);
+                std::copy_n(hMax_.begin() + g.idx(r, 0), g.cols, hMax.begin() + dst);
+            }
+        }
+
+    };
+}
