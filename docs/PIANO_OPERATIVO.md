@@ -315,7 +315,8 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
 ### M2 — OpenMP
 - **File:** `CpuBackend.hpp` (pragma sui due processi), opzione per il numero di thread.
 - **Checkpoint:** output identico con `OMP_NUM_THREADS` = 1, 6, 12 (build di verifica); tempo per passo in
-  `results/m2.csv`.
+  `results/m2.csv`. ✅ (identico bit per bit anche fuori dalla build di verifica: test
+  `OpenMP.SameResultWith1_6_12Threads`; chiave `threads` in [0, 1024])
 
 ### M3 — MPI (scenari e strisce)
 - **File:** `Scenario.*`, `Decomposition.*`, `Halo.*` (solo host), `Simulation.hpp` (`runScenarios`; in `runDomain`

@@ -256,6 +256,7 @@ id,x,y,radius,thickness,p_r,p_epsilon
 | `stop_outflow_epsilon` | ci si ferma prima se il deflusso totale di un passo scende sotto questa soglia |
 | `reduce_every` | ogni quanti passi si calcolano massa, deflusso e celle attive |
 | `snapshot_every` | ogni quanti passi si salva lo stato (0 = mai) |
+| `threads` | thread OpenMP (0 = default del runtime: `OMP_NUM_THREADS` o tutti i core; massimo 1024) |
 | `reach_threshold` | una cella è raggiunta se `hMax` supera questa soglia |
 | `p_r`, `p_epsilon` | parametri del modello |
 </details>

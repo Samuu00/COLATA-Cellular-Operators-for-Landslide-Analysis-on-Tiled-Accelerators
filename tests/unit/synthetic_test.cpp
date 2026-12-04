@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <omp.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -310,4 +311,55 @@ TEST(RunDomain, ReduceAndSnapshotIntervals) {
     EXPECT_EQ(recorded, (std::vector<int>{0, 4, 8, 10}));  // l'ultimo passo si registra sempre
     EXPECT_EQ(r.stepsDone, 10);
     EXPECT_EQ(r.history.front().totals.activeCells, 9);
+}
+
+// M2: ogni riga si calcola allo stesso modo e le somme tra righe sono in ordine fisso, quindi il risultato è
+// identico bit per bit con qualsiasi numero di thread, in tutte le build (non solo in quella di verifica).
+TEST(OpenMP, SameResultWith1_6_12Threads) {
+    std::mt19937 rng(11);
+    constexpr int rows = 97, cols = 53;  // righe non divisibili per 6 né per 12
+    AsciiGrid dem = makeGrid(rows, cols), src = makeGrid(rows, cols);
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < cols; ++c) at(dem, r, c) = Real(3000 - 7 * r - 3 * c) + Real(rng() % 1000) / Real(100);
+    for (int k = 0; k < 40; ++k) dem.values[rng() % dem.values.size()] = -9999;
+    // Spessori non interi e sparsi su molte righe: con valori interi la somma della massa è esatta in qualsiasi
+    // ordine e un riordino della riduzione passerebbe inosservato.
+    for (int k = 0; k < 300; ++k) src.values[rng() % src.values.size()] = Real(1 + rng() % 5) / Real(3);
+    RunConfig cfg = makeRun(150);
+    cfg.reduceEvery = 7;
+
+    struct Out {
+        std::vector<Real> h, hMax;
+        std::vector<StepRecord> history;
+    };
+    const int previous = omp_get_max_threads();
+    std::vector<Out> outs;
+    for (const int threads : {1, 6, 12}) {
+        omp_set_num_threads(threads);
+        int team = 0;  // OMP_THREAD_LIMIT o OMP_DYNAMIC possono darne meno: il confronto non proverebbe niente
+#pragma omp parallel
+#pragma omp single
+        team = omp_get_num_threads();
+        EXPECT_EQ(team, threads);
+        const InitialState s = makeInitialState(dem, src);
+        CpuBackend b(s.grid);
+        b.upload(s.grid, s.z, s.h);
+        Out o{std::vector<Real>(s.h.size()), std::vector<Real>(s.h.size()), runDomain(b, s.grid, cfg).history};
+        b.download(s.grid, o.h, o.hMax);
+        outs.push_back(std::move(o));
+    }
+    omp_set_num_threads(previous);
+
+    ASSERT_GT(outs[0].history.back().totals.totalOutflow, 0);  // la colata si muove ancora: il caso non è banale
+    for (std::size_t k = 1; k < outs.size(); ++k) {
+        EXPECT_EQ(outs[k].h, outs[0].h) << k;
+        EXPECT_EQ(outs[k].hMax, outs[0].hMax) << k;
+        ASSERT_EQ(outs[k].history.size(), outs[0].history.size());
+        for (std::size_t i = 0; i < outs[0].history.size(); ++i) {
+            const StepTotals &a = outs[0].history[i].totals, &b = outs[k].history[i].totals;
+            EXPECT_EQ(a.mass, b.mass) << i;
+            EXPECT_EQ(a.totalOutflow, b.totalOutflow) << i;
+            EXPECT_EQ(a.activeCells, b.activeCells) << i;
+        }
+    }
 }

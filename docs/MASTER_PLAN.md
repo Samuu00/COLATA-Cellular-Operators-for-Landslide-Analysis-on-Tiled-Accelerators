@@ -10,12 +10,14 @@ Usa solo dati aperti raccolti da noi.
 > milestone e checkpoint; il dettaglio di cartelle, file e firme è in [`PIANO_OPERATIVO.md`](PIANO_OPERATIVO.md).
 > Un task si chiude quando passano tutti i suoi checkpoint; poi chiedi la review ("review <task>").
 >
-> **Stato (02/12/2026):** M0 e M1 chiuse. M0 (27/11): scheletro CMake con le correzioni della review, toolkit CUDA 13.3,
+> **Stato (04/12/2026):** M0, M1 e M2 chiuse. M0 (27/11): scheletro CMake con le correzioni della review, toolkit CUDA 13.3,
 > Docker e CI (verde al primo push), DEM TINITALY regionale, zona pilota Aspromonte, IFFI Calabria e zona d'evento
 > Scilla (impronta IFFI) in `data/`. Caso d'uso: simulare una frana segnalata (§2.2). Rimandati a prima di M7:
 > poligoni pubblicati di Scilla 2001/2005. M1 (01/12): checkpoint verdi nei preset CPU, ASan/UBSan puliti, immagine
-> Docker `run` costruita e provata, golden in `data/reference/` (parametri non calibrati).
-> Prossima: M2.
+> Docker `run` costruita e provata, golden in `data/reference/` (parametri non calibrati). M2 (04/12): output
+> identico bit per bit con 1, 6 e 12 thread in tutte le build; speedup 3,56× a 6 thread sulla zona pilota (300 × 300),
+> che con 12 thread SMT sotto WSL rallenta (griglia troppo piccola; `OMP_PLACES=cores` aiuta).
+> Prossima: M3.
 > Nato dalla vecchia M10 di GeoSentinel (C++ con MPI + pthread, ritirata il 26/11), ripensato per GPU.
 
 ---
@@ -203,7 +205,7 @@ Ogni milestone ha checkpoint; il dettaglio dei file è nel piano operativo (stes
 
 ### M2 — Multi-core: OpenMP
 - Lanciatore OpenMP sui due processi; nessuna modifica alle funzioni di cella.
-- **Checkpoint:** risultato identico a M1 con 1, 6 e 12 thread; speedup misurato sul Ryzen.
+- **Checkpoint:** risultato identico a M1 con 1, 6 e 12 thread; speedup misurato sul Ryzen. ✅
 
 ### M3 — Più processi: MPI (scenari e strisce, ancora su CPU)
 - Modo scenari: distribuzione degli scenari, `MPI_Reduce` dei conteggi. Modo dominio: decomposizione, halo di `h`

@@ -18,6 +18,7 @@ namespace colata{
         Real stopOutflowEpsilon = 0;
         Real reachThreshold = 0; // una cella è raggiunta se hMax > reachThreshold (modo scenari)
         int reduceEvery = 1;
+        int threads = 0; // thread OpenMP; 0 = default (OMP_NUM_THREADS)
         ModelParams params{};
         Mode mode = Mode::Domain;
         std::filesystem::path source, scenarios;

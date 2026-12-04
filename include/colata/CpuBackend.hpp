@@ -21,6 +21,9 @@ namespace colata{
             std::vector<Real> z_, h_, hNext_, hMax_;
             std::array<std::vector<Real>, kNeighbors> o_;
             std::vector<double> rowOut_;  // Σ dei deflussi per riga, scritta da σ1: la riduzione non rilegge i deflussi
+            // Appoggio di reduce(): due reduce() concorrenti sullo stesso backend non sono ammesse.
+            mutable std::vector<double> rowMass_;
+            mutable std::vector<long> rowActive_;
 
             // Controllo attivo anche in Release: una misura sbagliata qui è una scrittura fuori dai limiti.
             static void checkSizes(const Grid& g, std::size_t a, std::size_t b){
@@ -35,7 +38,9 @@ namespace colata{
                 h_(g.storageSize(), Real(0)),
                 hNext_(g.storageSize(), Real(0)),
                 hMax_(g.storageSize(), Real(0)),
-                rowOut_(static_cast<std::size_t>(g.localRows), 0.0) {
+                rowOut_(static_cast<std::size_t>(g.localRows), 0.0),
+                rowMass_(static_cast<std::size_t>(g.localRows), 0.0),
+                rowActive_(static_cast<std::size_t>(g.localRows), 0) {
                 for (auto& o : o_) o.assign(g.storageSize(), Real(0));
             }
 
@@ -51,6 +56,7 @@ namespace colata{
         }
 
         void computeOutflows(const Grid& g, const ModelParams& p, int rowBegin, int rowEnd){
+            #pragma omp parallel for schedule(static)
             for(int r = rowBegin; r < rowEnd; ++r){
                 double rowOut = 0;
                 for(int c = 0; c < g.cols; ++c){
@@ -85,6 +91,7 @@ namespace colata{
         }
 
         void updateThickness(const Grid& g, int rowBegin, int rowEnd){
+            #pragma omp parallel for schedule(static)
             for(int r = rowBegin; r < rowEnd; ++r){
                 for(int c = 0; c < g.cols; ++c){
                     const int i = g.idx(r, c);
@@ -103,8 +110,10 @@ namespace colata{
 
         void swapThickness(){ std::swap(h_, hNext_); }
 
+        // Somme parziali per riga in parallelo, poi tra le righe in ordine fisso: stesso risultato con qualsiasi
+        // numero di thread, in tutte le build.
         StepTotals reduce(const Grid& g, const ModelParams& p) const {
-            StepTotals t;
+            #pragma omp parallel for schedule(static)
             for(int r = 0; r < g.localRows; ++r){
                 double rowMass = 0;
                 long rowActive = 0;
@@ -114,12 +123,16 @@ namespace colata{
                     rowMass += h_[i];
                     if(h_[i] > p.p_epsilon) ++rowActive;
                 }
-
-                t.mass += rowMass;
-                t.totalOutflow += rowOut_[r];
-                t.activeCells += rowActive;
+                rowMass_[r] = rowMass;
+                rowActive_[r] = rowActive;
             }
 
+            StepTotals t;
+            for(int r = 0; r < g.localRows; ++r){
+                t.mass += rowMass_[r];
+                t.totalOutflow += rowOut_[r];
+                t.activeCells += rowActive_[r];
+            }
             return t;
         }
 

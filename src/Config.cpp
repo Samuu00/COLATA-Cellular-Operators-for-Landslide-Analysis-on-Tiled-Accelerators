@@ -33,7 +33,7 @@ namespace colata{
                                                   "source",      "scenarios",    "mode",
                                                   "steps",       "snapshot_every", "stop_outflow_epsilon",
                                                   "reduce_every", "reach_threshold", "p_r",
-                                                  "p_epsilon"};
+                                                  "p_epsilon", "threads"};
     }
 
     KeyValues readKeyValues(std::istream& in) {
@@ -99,6 +99,7 @@ namespace colata{
         if (kv.contains("reduce_every")) cfg.reduceEvery = number<int>(kv, "reduce_every");
         if (kv.contains("stop_outflow_epsilon")) cfg.stopOutflowEpsilon = number<Real>(kv, "stop_outflow_epsilon");
         if (kv.contains("reach_threshold")) cfg.reachThreshold = number<Real>(kv, "reach_threshold");
+        if (kv.contains("threads")) cfg.threads = number<int>(kv, "threads");
         cfg.params.p_r = number<Real>(kv, "p_r");
         cfg.params.p_epsilon = number<Real>(kv, "p_epsilon");
 
@@ -114,6 +115,8 @@ namespace colata{
         if (!(cfg.params.p_epsilon >= 0)) throw std::runtime_error("config: p_epsilon deve essere >= 0");
         if (cfg.stopOutflowEpsilon < 0) throw std::runtime_error("config: stop_outflow_epsilon deve essere >= 0");
         if (cfg.reachThreshold < 0) throw std::runtime_error("config: reach_threshold deve essere >= 0");
+        // Un valore enorme farebbe creare al runtime OpenMP migliaia di thread: si rifiuta prima.
+        if (cfg.threads < 0 || cfg.threads > 1024) throw std::runtime_error("config: threads deve stare in [0, 1024]");
         if (cfg.mode == RunConfig::Mode::Domain && cfg.source.empty()) throw std::runtime_error("config: il modo domain richiede 'source'");
         if (cfg.mode == RunConfig::Mode::Scenarios && cfg.scenarios.empty()) throw std::runtime_error("config: il modo scenarios richiede 'scenarios'");
         return cfg;

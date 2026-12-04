@@ -1,3 +1,4 @@
+#include <omp.h>
 #include <algorithm>
 #include <cstdio>
 #include <exception>
@@ -40,6 +41,7 @@ namespace {
 
         const RunConfig cfg = loadConfig(configFile, args);
         if (cfg.mode != RunConfig::Mode::Domain) throw std::runtime_error("M1: solo mode = domain");
+        if (cfg.threads > 0) omp_set_num_threads(cfg.threads);
 
         const AsciiGrid dem = readAsciiGrid(cfg.dem);
         const AsciiGrid source = readAsciiGrid(cfg.source);
@@ -64,7 +66,8 @@ namespace {
         };
 
         std::cout << "griglia " << g.globalRows << " x " << g.cols << ", " << cfg.steps << " passi, p_r = " << cfg.params.p_r
-                << ", p_epsilon = " << cfg.params.p_epsilon << '\n';
+        << ", p_epsilon = " << cfg.params.p_epsilon
+        << ", thread = " << omp_get_max_threads() << '\n';
         const RunResult result = runDomain(backend, g, cfg, snapshot);
 
         backend.download(g, h, hMax);
