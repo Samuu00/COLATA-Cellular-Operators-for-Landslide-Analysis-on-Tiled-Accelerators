@@ -35,7 +35,10 @@ find_package(MPI REQUIRED COMPONENTS CXX)
 add_library(colata_core STATIC
     src/AsciiGrid.cpp
     src/Config.cpp
+    src/Decomposition.cpp
+    src/Halo.cpp
     src/Metrics.cpp
+    src/Scenario.cpp
     src/Simulation.cpp)
 target_include_directories(colata_core PUBLIC ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(colata_core PUBLIC OpenMP::OpenMP_CXX MPI::MPI_CXX)
@@ -80,7 +83,8 @@ if(BUILD_TESTING)
         tests/unit/synthetic_test.cpp
         tests/unit/ascii_grid_test.cpp
         tests/unit/config_test.cpp
-        tests/unit/cli_test.cpp)
+        tests/unit/cli_test.cpp
+        tests/unit/scenario_test.cpp)
     add_dependencies(colata_tests_unit colata)
     target_compile_definitions(colata_tests_unit PRIVATE COLATA_BIN="$<TARGET_FILE:colata>")
     target_link_libraries(colata_tests_unit PRIVATE colata_core GTest::gtest_main)
@@ -92,5 +96,21 @@ if(BUILD_TESTING)
         COLATA_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/regression/synthetic"
         COLATA_CONFIG_DIR="${PROJECT_SOURCE_DIR}/config")
     gtest_discover_tests(colata_tests_regression PROPERTIES LABELS regression)
+
+    # M3: più processi. --oversubscribe e --bind-to none sono di OpenMPI (D: lo stack scelto, anche in cloud);
+    # senza --bind-to none OpenMPI lega ogni rank a un core e i suoi thread OpenMP si contendono quel core.
+    add_executable(colata_tests_mpi tests/mpi/mpi_test.cpp)
+    target_link_libraries(colata_tests_mpi PRIVATE colata_core GTest::gtest)
+    set(COLATA_MPIRUN ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG})
+    set(COLATA_MPI_ENV OMP_NUM_THREADS=2 OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1)
+    foreach(np 1 2 3 4)
+        add_test(NAME Mpi.np${np} COMMAND ${COLATA_MPIRUN} ${np} --oversubscribe --bind-to none ${MPIEXEC_PREFLAGS}
+                 $<TARGET_FILE:colata_tests_mpi> ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(Mpi.np${np} PROPERTIES LABELS mpi PROCESSORS ${np} ENVIRONMENT "${COLATA_MPI_ENV}")
+    endforeach()
+    add_test(NAME Mpi.CliSameOutputWith1To4Ranks
+             COMMAND ${PROJECT_SOURCE_DIR}/tests/mpi/cli_np.sh $<TARGET_FILE:colata> ${MPIEXEC_EXECUTABLE}
+                     ${PROJECT_SOURCE_DIR}/tests/regression/synthetic)
+    set_tests_properties(Mpi.CliSameOutputWith1To4Ranks PROPERTIES LABELS mpi PROCESSORS 4 ENVIRONMENT "${COLATA_MPI_ENV}")
     # I test GPU (M4) useranno DISCOVERY_MODE PRE_TEST: la build non deve eseguire binari CUDA senza GPU.
 endif()

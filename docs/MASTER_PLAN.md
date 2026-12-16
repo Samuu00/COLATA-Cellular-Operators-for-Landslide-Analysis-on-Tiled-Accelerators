@@ -10,14 +10,19 @@ Usa solo dati aperti raccolti da noi.
 > milestone e checkpoint; il dettaglio di cartelle, file e firme è in [`PIANO_OPERATIVO.md`](PIANO_OPERATIVO.md).
 > Un task si chiude quando passano tutti i suoi checkpoint; poi chiedi la review ("review <task>").
 >
-> **Stato (04/12/2026):** M0, M1 e M2 chiuse. M0 (27/11): scheletro CMake con le correzioni della review, toolkit CUDA 13.3,
+> **Stato (16/12/2026):** M0, M1, M2 e M3 chiuse. M0 (27/11): scheletro CMake con le correzioni della review, toolkit CUDA 13.3,
 > Docker e CI (verde al primo push), DEM TINITALY regionale, zona pilota Aspromonte, IFFI Calabria e zona d'evento
 > Scilla (impronta IFFI) in `data/`. Caso d'uso: simulare una frana segnalata (§2.2). Rimandati a prima di M7:
 > poligoni pubblicati di Scilla 2001/2005. M1 (01/12): checkpoint verdi nei preset CPU, ASan/UBSan puliti, immagine
 > Docker `run` costruita e provata, golden in `data/reference/` (parametri non calibrati). M2 (04/12): output
-> identico bit per bit con 1, 6 e 12 thread in tutte le build; speedup 3,56× a 6 thread sulla zona pilota (300 × 300),
-> che con 12 thread SMT sotto WSL rallenta (griglia troppo piccola; `OMP_PLACES=cores` aiuta).
-> Prossima: M3.
+> identico bit per bit con 1, 6 e 12 thread in tutte le build. Sulla zona pilota (300 × 300), mediana di 9 corse
+> (06/12): 3,07× a 6 thread, 2,98× a 12 (3,58× con `OMP_PLACES=cores`); a 12 thread la dispersione è grande, e la
+> prima misura a corsa singola (0,53×) era rumore. Tabella in [`performance.md`](performance.md).
+> M3 (16/12): modo dominio (strisce, halo, totali per riga raccolti in ordine fisso) e modo scenari (scenari
+> i ≡ rank mod P, conteggi sommati, CSV ordinato per id): griglie identiche byte per byte con `-np 1, 2, 3, 4` in
+> entrambi i modi, anche con 37 righe o 7 e 10 scenari; zona pilota uguale al golden con ogni P; i CSV sono uguali
+> tolte le colonne dei tempi. Su 300 × 300 MPI non batte OpenMP da solo ([`performance.md`](performance.md)).
+> Prossima: M4.
 > Nato dalla vecchia M10 di GeoSentinel (C++ con MPI + pthread, ritirata il 26/11), ripensato per GPU.
 
 ---

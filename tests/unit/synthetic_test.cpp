@@ -333,6 +333,8 @@ TEST(OpenMP, SameResultWith1_6_12Threads) {
         std::vector<StepRecord> history;
     };
     const int previous = omp_get_max_threads();
+    const int previousDynamic = omp_get_dynamic();
+    omp_set_dynamic(0);  // con OMP_DYNAMIC ogni regione potrebbe avere un team diverso da quello misurato sotto
     std::vector<Out> outs;
     for (const int threads : {1, 6, 12}) {
         omp_set_num_threads(threads);
@@ -349,6 +351,7 @@ TEST(OpenMP, SameResultWith1_6_12Threads) {
         outs.push_back(std::move(o));
     }
     omp_set_num_threads(previous);
+    omp_set_dynamic(previousDynamic);
 
     ASSERT_GT(outs[0].history.back().totals.totalOutflow, 0);  // la colata si muove ancora: il caso non è banale
     for (std::size_t k = 1; k < outs.size(); ++k) {

@@ -53,8 +53,9 @@ sudo apt install build-essential cmake ninja-build openmpi-bin libopenmpi-dev py
 # build e test su CPU
 cmake --preset cpu-release && cmake --build --preset cpu-release && ctest --preset cpu-release
 
-# zona pilota con 4 processi su CPU
-mpirun -np 4 build/cpu-release/colata run --config config/pilota.cfg --backend cpu --mode scenarios
+# caso di regressione (zona pilota) con 4 processi da 3 thread su CPU; senza --bind-to none OpenMPI lega
+# ogni processo a un core e i suoi thread se lo contendono
+mpirun -np 4 --bind-to none build/cpu-release/colata run --config config/reference.cfg --threads 3
 ```
 
 Su una macchina con GPU NVIDIA (un processo per GPU):
@@ -256,7 +257,7 @@ id,x,y,radius,thickness,p_r,p_epsilon
 | `stop_outflow_epsilon` | ci si ferma prima se il deflusso totale di un passo scende sotto questa soglia |
 | `reduce_every` | ogni quanti passi si calcolano massa, deflusso e celle attive |
 | `snapshot_every` | ogni quanti passi si salva lo stato (0 = mai) |
-| `threads` | thread OpenMP (0 = default del runtime: `OMP_NUM_THREADS` o tutti i core; massimo 1024) |
+| `threads` | thread OpenMP per processo (0 = default del runtime: `OMP_NUM_THREADS` o tutti i core; massimo 1024). Con `mpirun -np P` conviene P × threads ≤ core e `--bind-to none`. Con tutti i thread SMT conviene `OMP_PLACES=cores`; evitare `OMP_WAIT_POLICY=passive` |
 | `reach_threshold` | una cella è raggiunta se `hMax` supera questa soglia |
 | `p_r`, `p_epsilon` | parametri del modello |
 </details>
@@ -319,7 +320,7 @@ La correttezza del modello si controlla prima delle prestazioni. CTest raggruppa
 | Etichetta | Cosa controlla | Dove gira |
 |---|---|---|
 | `unit` | minimizzazione su 6 casi calcolati a mano; massa conservata (errore relativo < 1e-12 a ogni passo); piano inclinato (la colata scende e non risale); conca (il materiale si ferma dentro); simmetria; I/O ESRI ASCII; configurazione | ovunque |
-| `mpi` | halo, determinismo con 1, 2, 3 e 4 processi, conteggi degli scenari uguali con qualsiasi numero di rank | ovunque, via `mpirun` |
+| `mpi` | halo, determinismo con 1, 2, 3 e 4 processi (uguale al seriale bit per bit), conteggi degli scenari uguali con qualsiasi numero di rank, uscite dell'eseguibile identiche con `-np 1..4` | ovunque, via `mpirun` (OpenMPI) |
 | `gpu` | CPU e GPU danno lo stesso risultato; `compute-sanitizer` pulito | solo dove c'è una GPU |
 | `regression` | un caso sintetico contro il golden versionato in `tests/regression/synthetic/`; la zona pilota contro quello in `data/reference/`, saltata se i dati mancano | ovunque; la zona pilota dove ci sono i dati |
 

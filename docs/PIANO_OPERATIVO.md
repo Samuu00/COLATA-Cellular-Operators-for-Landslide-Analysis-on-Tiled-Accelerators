@@ -316,7 +316,8 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
 - **File:** `CpuBackend.hpp` (pragma sui due processi), opzione per il numero di thread.
 - **Checkpoint:** output identico con `OMP_NUM_THREADS` = 1, 6, 12 (build di verifica); tempo per passo in
   `results/m2.csv`. ✅ (identico bit per bit anche fuori dalla build di verifica: test
-  `OpenMP.SameResultWith1_6_12Threads`; chiave `threads` in [0, 1024])
+  `OpenMP.SameResultWith1_6_12Threads`, con `omp_set_dynamic(0)`; chiave `threads` in [0, 1024]; misure con
+  `tools/bench_omp.sh`, mediana di più corse, tabella in `docs/performance.md`)
 
 ### M3 — MPI (scenari e strisce)
 - **File:** `Scenario.*`, `Decomposition.*`, `Halo.*` (solo host), `Simulation.hpp` (`runScenarios`; in `runDomain`
@@ -326,7 +327,15 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
   attesi), `tests/mpi/determinism_test.cpp` (zona pilota ridotta o sintetico, `-np 1..4`, confronto byte per byte).
 - **Trappole:** `MPI_PROC_NULL` ai bordi; righe e scenari non divisibili per P; l'arresto lo decide il valore
   ridotto, uguale su tutti; nel modo scenari l'ordine del CSV si fissa per id, non per rank.
-- **Checkpoint:** come in MASTER_PLAN M3.
+- **Checkpoint:** come in MASTER_PLAN M3. ✅ (16/12) Come è stato fatto, diverso da sopra dove indicato:
+  - `applySource` è `sourceCells` (indici delle celle della sorgente); z si ripristina copiando l'originale.
+  - I totali tra i rank non usano `MPI_Allreduce`: ogni rank dà le somme per riga e tutti le sommano con
+    `MPI_Allgatherv` nell'ordine delle righe, così i bit sono gli stessi con ogni P (anche fuori dalla build di verifica).
+  - I test MPI sono un solo eseguibile, `tests/mpi/mpi_test.cpp` (halo con il campo degli indici, scatter/gather,
+    dominio di 37 righe uguale al seriale bit per bit, arresto e istantanee, 10 scenari), lanciato da ctest con
+    `-np 1, 2, 3, 4`; più `tests/mpi/cli_np.sh`, che confronta le uscite dell'eseguibile vero con `-np 1..4` in
+    entrambi i modi. I CSV si confrontano senza le colonne dei tempi. Etichetta ctest `mpi`.
+  - Zona pilota con `-np 1..4`: `h_final` e `h_max` identici e uguali al golden. Tempi in `docs/performance.md`.
 
 ### M4 — Una GPU
 - **File:** `CudaBackend.cuh`, `CudaBackend.cu`, `DeviceSelect.*`, `tests/gpu/cpu_vs_gpu_test.cpp`,
