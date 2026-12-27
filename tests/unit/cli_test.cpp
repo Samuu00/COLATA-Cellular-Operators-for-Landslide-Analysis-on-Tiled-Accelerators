@@ -77,6 +77,7 @@ TEST_F(Cli, ErrorsHaveExitCodeAndMessage) {
     EXPECT_EQ(colata(""), 2);
     EXPECT_EQ(colata("altro"), 2);
     EXPECT_EQ(colata("run"), 1);
+    EXPECT_EQ(dir.read("log"), "errore: manca --config\n");  // con un processo solo niente MPI_Abort
     EXPECT_EQ(colata(cfg() + " --boh 1"), 1);
     EXPECT_EQ(colata(cfg() + " --mode scenarios --scenarios x.csv"), 1);
     EXPECT_EQ(colata(cfg() + " --dem assente.asc"), 1);

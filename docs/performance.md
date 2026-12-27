@@ -53,3 +53,21 @@ Lettura:
 - Il modo dominio è pensato per domini grandi (MASTER_PLAN §6); su questa zona conviene il modo scenari o
   OpenMP. Con più rank serve `--bind-to none` (o `--map-by slot:PE=T`): con il binding di default OpenMPI lega ogni
   rank a un core e i suoi T thread se lo contendono.
+
+## Backend CPU: righe senza deflussi (27/12/2026)
+
+Stessa macchina, stesso caso e stesso comando di M3, prima e dopo, **mediana di 7 corse** (calcolo + halo, in secondi).
+Le tabelle di M2 e M3 qui sopra sono precedenti. `h_final` e `h_max` identici al golden byte per byte.
+
+| rank × thread | prima | dopo | guadagno |
+|---|---:|---:|---:|
+| 1 × 1 | 0,2942 | 0,1963 | 1,50× |
+| 2 × 1 | 0,1886 | 0,1201 | 1,57× |
+| 4 × 1 | 0,1272 | 0,0962 | 1,32× |
+| 6 × 1 | 0,1173 | 0,0918 | 1,28× |
+| 1 × 6 | 0,1028 | 0,0762 | 1,35× |
+| 2 × 3 | 0,1087 | 0,0844 | 1,29× |
+
+σ1 non riscrive i deflussi delle righe già a zero; σ2 copia `h` dove né la riga né le due vicine hanno deflussi, e
+altrove ha un ciclo interno vettorizzato. Il guadagno dipende da quante righe sono vuote. Il rettangolo attivo (M6)
+resta utile: `h` si copia e si somma ancora su tutta la griglia.

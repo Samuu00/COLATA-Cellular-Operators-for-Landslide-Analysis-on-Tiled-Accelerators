@@ -50,7 +50,7 @@ namespace {
         // Solo il rank 0 legge i file; gli altri ricevono la loro striscia.
         AsciiGrid dem;
         InitialState init;
-        double head[3] = {0, 0, 0};
+        double head[3] = {0, 0, 0};  // righe, colonne, cella
         if(root){
             dem = readAsciiGrid(cfg.dem);
             const AsciiGrid source = readAsciiGrid(cfg.source);

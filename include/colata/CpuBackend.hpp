@@ -22,6 +22,7 @@ namespace colata {
             std::vector<Real> z_, h_, hNext_, hMax_;
             std::array<std::vector<Real>, kNeighbors> o_;
             std::vector<double> rowOut_;  // Σ dei deflussi per riga, scritta da σ1: la riduzione non rilegge i deflussi
+            std::vector<unsigned char> rowFlows_;  // 0 = i deflussi della riga in o_ sono tutti zero
             // Appoggio di reduce(): due reduce() concorrenti sullo stesso backend non sono ammesse.
             mutable std::vector<RowTotals> rows_;
 
@@ -39,6 +40,7 @@ namespace colata {
                 hNext_(g.storageSize(), Real(0)),
                 hMax_(g.storageSize(), Real(0)),
                 rowOut_(static_cast<std::size_t>(g.localRows), 0.0),
+                rowFlows_(static_cast<std::size_t>(g.localRows), 0),
                 rows_(static_cast<std::size_t>(g.localRows))
             {
                 for (auto& dir : o_) {
@@ -61,32 +63,36 @@ namespace colata {
                 #pragma omp parallel for schedule(static)
                 for (int r = rowBegin; r < rowEnd; ++r) {
                     double rowOut = 0;
+                    // Una riga già a zero non si riscrive: quasi tutte sono vuote, e il costo era la memoria.
+                    if (rowFlows_[r])
+                        for (auto& dir : o_) std::fill_n(dir.begin() + g.idx(r, 0), g.cols, Real(0));
+                    rowFlows_[r] = 0;
                     for (int c = 0; c < g.cols; ++c) {
                         const int i = g.idx(r, c);
-                        Outflows out{{Real(0), Real(0), Real(0), Real(0)}};
-
                         // Quasi tutte le celle sono vuote: si evita di leggere i vicini (σ1 darebbe zero).
-                        if (h_[i] > p.p_epsilon && z_[i] != nodata_) {
-                            CellView v{};
-                            v.z0 = z_[i];
-                            v.h0 = h_[i];
-                            for (int n = 0; n < kNeighbors; ++n) {
-                                const int cc = c + dCol(n);
+                        if (!(h_[i] > p.p_epsilon) || z_[i] == nodata_) continue;
 
-                                // Le righe fuori dal dominio sono halo con z = nodata: basta controllare le colonne.
-                                bool ok = cc >= 0 && cc < g.cols;
-                                const int j = ok ? g.idx(r + dRow(n), cc) : i;
-                                ok = ok && z_[j] != nodata_;
-                                v.zN[n] = ok ? z_[j] : Real(0);
-                                v.hN[n] = ok ? h_[j] : Real(0);
-                                v.validN[n] = ok;
-                            }
+                        rowFlows_[r] = 1;
+                        CellView v{};
+                        v.z0 = z_[i];
+                        v.h0 = h_[i];
+                        for (int n = 0; n < kNeighbors; ++n) {
+                            const int cc = c + dCol(n);
 
-                            out = colata::computeOutflows(v, p);
-                            for (int n = 0; n < kNeighbors; ++n) rowOut += out.o[n];
+                            // Le righe fuori dal dominio sono halo con z = nodata: basta controllare le colonne.
+                            bool ok = cc >= 0 && cc < g.cols;
+                            const int j = ok ? g.idx(r + dRow(n), cc) : i;
+                            ok = ok && z_[j] != nodata_;
+                            v.zN[n] = ok ? z_[j] : Real(0);
+                            v.hN[n] = ok ? h_[j] : Real(0);
+                            v.validN[n] = ok;
                         }
 
-                        for (int n = 0; n < kNeighbors; ++n) o_[n][i] = out.o[n];
+                        const Outflows out = colata::computeOutflows(v, p);
+                        for (int n = 0; n < kNeighbors; ++n) {
+                            rowOut += out.o[n];
+                            o_[n][i] = out.o[n];
+                        }
                     }
                     rowOut_[r] = rowOut;
                 }
@@ -95,18 +101,37 @@ namespace colata {
             void updateThickness(const Grid& g, int rowBegin, int rowEnd) {
                 #pragma omp parallel for schedule(static)
                 for (int r = rowBegin; r < rowEnd; ++r) {
-                    for (int c = 0; c < g.cols; ++c) {
-                        const int i = g.idx(r, c);
-                        Real outgoing[kNeighbors], incoming[kNeighbors];
-                        for (int n = 0; n < kNeighbors; ++n) {
-                            outgoing[n] = o_[n][i];
-                            const int cc = c + dCol(n);
-                            incoming[n] = (cc >= 0 && cc < g.cols) ? o_[opposite(n)][g.idx(r + dRow(n), cc)] : Real(0);
-                        }
-                        const Real h = colata::updateThickness(h_[i], outgoing, incoming);
-                        hNext_[i] = h;
-                        hMax_[i] = std::max(hMax_[i], h);
+                    const int first = g.idx(r, 0), last = g.cols - 1;
+                    const Real* h = h_.data() + first;
+                    Real* hNext = hNext_.data() + first;
+                    Real* hMax = hMax_.data() + first;
+
+                    // Nessun deflusso qui né nelle righe vicine: h non cambia, e hMax >= h vale già. Delle righe di
+                    // halo non si sa, quindi la prima e l'ultima si calcolano sempre. "+ 0" come nel calcolo intero
+                    // (-0 diventa 0): i bit non devono dipendere da dove cade il confine tra i rank.
+                    if (r > 0 && r < g.localRows - 1 && !rowFlows_[r - 1] && !rowFlows_[r] && !rowFlows_[r + 1]) {
+                        for (int c = 0; c <= last; ++c) hNext[c] = h[c] + Real(0);
+                        continue;
                     }
+
+                    const Real *own[kNeighbors], *from[kNeighbors];  // from[n][c + dCol(n)]: dal vicino n verso di me
+                    for (int n = 0; n < kNeighbors; ++n) {
+                        own[n] = o_[n].data() + first;
+                        from[n] = o_[opposite(n)].data() + g.idx(r + dRow(n), 0);
+                    }
+                    auto cell = [&](int c, bool west, bool east) {
+                        const Real outgoing[kNeighbors] = {own[0][c], own[1][c], own[2][c], own[3][c]};
+                        const Real incoming[kNeighbors] = {from[0][c], west ? from[1][c - 1] : Real(0),
+                                                           east ? from[2][c + 1] : Real(0), from[3][c]};
+                        const Real v = colata::updateThickness(h[c], outgoing, incoming);
+                        hNext[c] = v;
+                        hMax[c] = std::max(hMax[c], v);
+                    };
+                    // Le colonne di bordo a parte: quelle interne non hanno salti e si vettorizzano.
+                    cell(0, false, last > 0);
+                    #pragma omp simd
+                    for (int c = 1; c < last; ++c) cell(c, true, true);
+                    if (last > 0) cell(last, true, false);
                 }
             }
 

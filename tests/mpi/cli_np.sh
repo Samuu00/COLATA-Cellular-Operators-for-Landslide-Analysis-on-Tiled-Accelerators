@@ -46,5 +46,18 @@ done
 [[ $(cut -d, -f1 "$out/np1/scen/scenarios.notime" | tr '\n' ' ') == "id 0 1 2 3 4 5 6 " ]] || { echo "ordine degli id"; status=1; }
 awk 'NR > 6 {for (i = 1; i <= NF; ++i) if ($i > m) m = $i} END {exit !(m >= 2)}' "$out/np1/scen/reach_count.asc" ||
     { echo "nessuna sovrapposizione tra scenari"; status=1; }
+
+# I file li legge solo il rank 0: il rank 1 parte da una cartella dove scenarios.csv (percorso relativo) non esiste.
+mkdir "$out/other"
+scen=("$bin" run --config "$out/empty.cfg" "${common[@]}" --mode scenarios --scenarios scenarios.csv --output_dir "$out/mpmd")
+timeout 30 "$mpiexec" --oversubscribe --bind-to none -n 1 --wdir "$out" "${scen[@]}" : -n 1 --wdir "$out/other" "${scen[@]}" \
+    > "$out/mpmd.log" 2>&1 || { echo "scenari letti anche fuori dal rank 0:"; cat "$out/mpmd.log"; status=1; }
+
+# Errore sul solo rank 0: tutti si fermano (124 = timeout, cioè gli altri rank sono rimasti in attesa).
+code=0
+timeout 30 "$mpiexec" -n 2 --oversubscribe --bind-to none "$bin" run --config "$out/empty.cfg" "${common[@]}" \
+    --source "$out/assente.asc" --output_dir "$out/err" > "$out/err.log" 2>&1 || code=$?
+(( code != 0 && code != 124 )) && grep -q assente.asc "$out/err.log" || { echo "errore sul rank 0: uscita $code"; status=1; }
+
 (( status == 0 )) && echo "identico con -np 1, 2, 3, 4 (dominio e scenari)"
 exit $status
