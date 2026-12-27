@@ -40,46 +40,6 @@ flowchart LR
 In un'app di sicurezza il rischio più grosso è leggere male il risultato. Per questo GeoSentinel lo presenta come
 raggiungibilità sotto ipotesi dichiarate, mai come probabilità.
 
-## Avvio rapido
-
-Serve Linux: WSL2 Ubuntu 24.04 in locale, oppure il container `dev`. Lo stack è lo stesso del cloud. La GPU locale
-può mancare, perché CUDA si compila anche senza.
-
-```bash
-# dipendenze (Ubuntu 24.04)
-sudo apt install build-essential cmake ninja-build openmpi-bin libopenmpi-dev python3-numpy
-# per compilare CUDA: cuda-nvcc-13-3 e cuda-cudart-dev-13-3 dal repository NVIDIA
-
-# build e test su CPU
-cmake --preset cpu-release && cmake --build --preset cpu-release && ctest --preset cpu-release
-
-# caso di regressione (zona pilota) con 4 processi da 3 thread su CPU; senza --bind-to none OpenMPI lega
-# ogni processo a un core e i suoi thread se lo contendono
-mpirun -np 4 --bind-to none build/cpu-release/colata run --config config/reference.cfg --threads 3
-```
-
-Su una macchina con GPU NVIDIA (un processo per GPU):
-
-```bash
-docker build -f docker/Dockerfile --target run -t colata-run .
-docker run --rm --gpus all -v "$PWD/data:/work/data" colata-run \
-    mpirun -np <numero_gpu> colata run --config config/pilota.cfg --backend cuda --mode scenarios
-```
-
-<details>
-<summary><b>Quale preset uso?</b></summary>
-
-| Preset | A cosa serve |
-|---|---|
-| `cpu-debug` | sviluppo quotidiano, asserzioni attive |
-| `cpu-release` | misure e corse su CPU |
-| `cpu-verify`, `cuda-verify` | build di verifica: niente FMA, somme in ordine fisso, confronto CPU/GPU byte per byte |
-| `cuda-release` | backend CUDA veloce; `CMAKE_CUDA_ARCHITECTURES` va fissato sulla GPU di destinazione (niente `native`) |
-
-Opzioni CMake utili: `COLATA_REAL=double|float` (default `double`), `COLATA_CUDA_AWARE_MPI=ON` per passare i buffer
-della GPU direttamente a MPI dove l'installazione lo supporta.
-</details>
-
 ## Il modello
 
 La griglia è quadrata, alla risoluzione del DEM, con vicinato di von Neumann (la cella e i suoi 4 vicini). Ogni
