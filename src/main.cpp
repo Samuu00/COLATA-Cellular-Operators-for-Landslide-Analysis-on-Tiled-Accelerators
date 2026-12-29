@@ -21,6 +21,11 @@
 #include "colata/Metrics.hpp"
 #include "colata/Simulation.hpp"
 
+#ifdef COLATA_WITH_CUDA
+#include "colata/CudaBackend.cuh"
+#include "colata/DeviceSelect.hpp"
+#endif
+
 namespace {
     constexpr const char* kUsage =
         "uso: colata run --config <file.cfg> [--chiave valore | --chiave=valore ...]\n"
@@ -43,6 +48,7 @@ namespace {
     }
 
     // Modo dominio: una simulazione, una striscia di righe per rank.
+    template <class Backend>
     void runDomainMode(const colata::RunConfig& cfg, const colata::CommInfo& ci, MPI_Comm comm){
         using namespace colata;
         const bool root = ci.rank == 0;
@@ -77,7 +83,7 @@ namespace {
 
         const std::vector<Real> z = scatterRows(init.z, global.globalRows, global.cols, comm);
         const std::vector<Real> h = scatterRows(init.h, global.globalRows, global.cols, comm);
-        CpuBackend backend(g);
+        Backend backend(g);
         backend.upload(g, z, h);
         if(root) std::filesystem::create_directories(cfg.outputDir);
 
@@ -118,6 +124,7 @@ namespace {
     }
 
     // Modo scenari: ogni rank simula scenari diversi sulla zona intera.
+    template <class Backend>
     void runScenarioMode(const colata::RunConfig& cfg, const colata::CommInfo& ci, MPI_Comm comm){
         using namespace colata;
         const bool root = ci.rank == 0;
@@ -143,7 +150,7 @@ namespace {
         scenarios.resize(static_cast<std::size_t>(count));
         MPI_Bcast(scenarios.data(), static_cast<int>(scenarios.size() * sizeof(Scenario)), MPI_BYTE, 0, comm);
 
-        CpuBackend backend(terrain.grid);
+        Backend backend(terrain.grid);
         if(root){
             std::filesystem::create_directories(cfg.outputDir);
             std::cout << "zona " << terrain.grid.globalRows << " x " << terrain.grid.cols << ", " << scenarios.size() << " scenari, "
@@ -166,6 +173,12 @@ namespace {
         if(border > 0) std::cout << "attenzione: il margine della zona è troppo stretto per questi scenari, va allargato\n";
     }
 
+    template <class Backend>
+    void runMode(const colata::RunConfig& cfg, const colata::CommInfo& ci, MPI_Comm comm){
+        if(cfg.mode == colata::RunConfig::Mode::Domain) runDomainMode<Backend>(cfg, ci, comm);
+        else runScenarioMode<Backend>(cfg, ci, comm);
+    }
+
     int run(int argc, const char* const* argv){
         using namespace colata;
         KeyValues args = parseArgs(argc, argv);
@@ -178,8 +191,16 @@ namespace {
         if(cfg.threads > 0) omp_set_num_threads(cfg.threads);
 
         const CommInfo ci = commInfo(MPI_COMM_WORLD);
-        if(cfg.mode == RunConfig::Mode::Domain) runDomainMode(cfg, ci, MPI_COMM_WORLD);
-        else runScenarioMode(cfg, ci, MPI_COMM_WORLD);
+        if(cfg.backend == RunConfig::Backend::Cpu){
+            runMode<CpuBackend>(cfg, ci, MPI_COMM_WORLD);
+        }else{
+        #ifdef COLATA_WITH_CUDA
+            selectDevice(localRank(MPI_COMM_WORLD));  // prima di ogni altra chiamata CUDA
+            runMode<CudaBackend>(cfg, ci, MPI_COMM_WORLD);
+        #else
+            throw std::runtime_error("backend = cuda: questa build è senza CUDA (usare i preset cuda-*)");
+        #endif
+        }
         return 0;
     }
 }

@@ -33,7 +33,7 @@ namespace colata{
                                                   "source",      "scenarios",    "mode",
                                                   "steps",       "snapshot_every", "stop_outflow_epsilon",
                                                   "reduce_every", "reach_threshold", "p_r",
-                                                  "p_epsilon", "threads"};
+                                                  "p_epsilon", "threads", "backend"};
     }
 
     KeyValues readKeyValues(std::istream& in) {
@@ -107,6 +107,11 @@ namespace colata{
         if (mode == "domain") cfg.mode = RunConfig::Mode::Domain;
         else if (mode == "scenarios") cfg.mode = RunConfig::Mode::Scenarios;
         else throw std::runtime_error("config: mode deve essere domain o scenarios, non '" + mode + "'");
+
+        const std::string backend = kv.contains("backend") ? kv.at("backend") : "cpu";
+        if (backend == "cpu") cfg.backend = RunConfig::Backend::Cpu;
+        else if (backend == "cuda") cfg.backend = RunConfig::Backend::Cuda;
+        else throw std::runtime_error("config: backend deve essere cpu o cuda, non '" + backend + "'");
 
         if (cfg.steps <= 0) throw std::runtime_error("config: steps deve essere > 0");
         if (cfg.reduceEvery <= 0) throw std::runtime_error("config: reduce_every deve essere > 0");

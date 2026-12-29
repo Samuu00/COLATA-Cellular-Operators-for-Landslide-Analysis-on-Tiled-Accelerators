@@ -22,7 +22,10 @@ Usa solo dati aperti raccolti da noi.
 > i ≡ rank mod P, conteggi sommati, CSV ordinato per id): griglie identiche byte per byte con `-np 1, 2, 3, 4` in
 > entrambi i modi, anche con 37 righe o 7 e 10 scenari; zona pilota uguale al golden con ogni P; i CSV sono uguali
 > tolte le colonne dei tempi. Su 300 × 300 MPI non batte OpenMP da solo ([`performance.md`](performance.md)).
-> Prossima: M4.
+> M4 (29/12, **aperta**): `CudaBackend`, scelta della GPU, `--backend cuda`, immagine con `colata-verify` e
+> `scripts/run_cloud.sh`. Provata solo in emulazione (`gpu_host`: kernel eseguiti sull'host sotto ASan): uguale alla
+> CPU bit per bit con 1–4 rank, zona pilota uguale al golden. Mancano i checkpoint su GPU vera (test `gpu`,
+> `compute-sanitizer`, MCUPS): si chiudono con `scripts/run_cloud.sh`.
 > Nato dalla vecchia M10 di GeoSentinel (C++ con MPI + pthread, ritirata il 26/11), ripensato per GPU.
 
 ---

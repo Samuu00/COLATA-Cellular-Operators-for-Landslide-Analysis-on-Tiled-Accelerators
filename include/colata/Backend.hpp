@@ -20,5 +20,6 @@ namespace colata{
         { cb.reduce(g, p) } -> std::same_as<StepTotals>;
         { cb.rowTotals(g, p, rows) };         // somme per riga locale, per la riduzione tra i rank
         { b.haloRows(g, f) } -> std::same_as<HaloRows>;  // righe da mandare e ricevere
+        { b.commitHalo(g, f) };               // dopo lo scambio: le righe ricevute entrano nel backend
     };
 }

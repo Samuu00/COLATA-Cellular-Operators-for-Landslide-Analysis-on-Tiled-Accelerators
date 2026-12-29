@@ -11,6 +11,7 @@
 namespace colata{
     struct RunConfig{
         enum class Mode{ Domain, Scenarios };
+        enum class Backend{ Cpu, Cuda };
 
         std::filesystem::path dem, trails, outputDir;
         int steps = 0;
@@ -21,6 +22,7 @@ namespace colata{
         int threads = 0; // thread OpenMP; 0 = default (OMP_NUM_THREADS)
         ModelParams params{};
         Mode mode = Mode::Domain;
+        Backend backend = Backend::Cpu;
         std::filesystem::path source, scenarios;
     };
 

@@ -22,7 +22,7 @@ flowchart LR
     G --> H
 ```
 
-**Indice:** [Cosa fa e cosa non fa](#cosa-fa-e-cosa-non-fa) · [Avvio rapido](#avvio-rapido) ·
+**Indice:** [Cosa fa e cosa non fa](#cosa-fa-e-cosa-non-fa) ·
 [Il modello](#il-modello) · [Un passo a mano](#un-passo-di-calcolo-fatto-a-mano) · [Architettura](#architettura) ·
 [Configurazione](#configurazione) · [Output](#output) · [Dati](#dati) · [Test](#test) ·
 [Struttura del repository](#struttura-del-repository) · [GeoSentinel](#integrazione-con-geosentinel)
@@ -123,8 +123,8 @@ Questo è uno dei casi calcolati a mano in `tests/unit/minimization_test.cpp`.
 ```
 
 Il modello si scrive una volta sola. Ogni processo elementare è una funzione `__host__ __device__` su una cella, e
-due lanciatori sottili la eseguono: un ciclo OpenMP e un kernel CUDA. Il backend si sceglie a tempo di compilazione
-con un concept C++20 (`ModelBackend`), senza funzioni virtuali. Così lo stesso codice si prova sul portatile e gira
+due lanciatori sottili la eseguono: un ciclo OpenMP e un kernel CUDA. Il backend si sceglie con `--backend cpu|cuda`; il
+codice è un template su un concept C++20 (`ModelBackend`), senza funzioni virtuali. Così lo stesso codice si prova sul portatile e gira
 sulla GPU.
 
 Ci sono due modi di parallelismo, per due problemi diversi:
@@ -281,7 +281,8 @@ La correttezza del modello si controlla prima delle prestazioni. CTest raggruppa
 |---|---|---|
 | `unit` | minimizzazione su 6 casi calcolati a mano; massa conservata (errore relativo < 1e-12 a ogni passo); piano inclinato (la colata scende e non risale); conca (il materiale si ferma dentro); simmetria; I/O ESRI ASCII; configurazione | ovunque |
 | `mpi` | halo, determinismo con 1, 2, 3 e 4 processi (uguale al seriale bit per bit), conteggi degli scenari uguali con qualsiasi numero di rank, uscite dell'eseguibile identiche con `-np 1..4` | ovunque, via `mpirun` (OpenMPI) |
-| `gpu` | CPU e GPU danno lo stesso risultato; `compute-sanitizer` pulito | solo dove c'è una GPU |
+| `gpu` | GPU uguale alla CPU bit per bit con 1, 2, 3 e 4 processi (preset `cuda-verify`) | solo dove c'è una GPU, altrimenti saltati |
+| `gpu_host` | gli stessi test sul vero `CudaBackend.cu`, compilato da g++ con un finto runtime CUDA e ASan: trova errori di logica, copie e indici, non quelli di concorrenza o di driver | ovunque |
 | `regression` | un caso sintetico contro il golden versionato in `tests/regression/synthetic/`; la zona pilota contro quello in `data/reference/`, saltata se i dati mancano | ovunque; la zona pilota dove ci sono i dati |
 
 ```bash

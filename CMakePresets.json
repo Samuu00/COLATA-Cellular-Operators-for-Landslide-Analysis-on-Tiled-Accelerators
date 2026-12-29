@@ -63,6 +63,7 @@
     },
     { "name": "cpu-debug",   "inherits": "cpu-base", "configurePreset": "cpu-debug" },
     { "name": "cpu-release", "inherits": "cpu-base", "configurePreset": "cpu-release" },
-    { "name": "cpu-verify",  "inherits": "cpu-base", "configurePreset": "cpu-verify" }
+    { "name": "cpu-verify",  "inherits": "cpu-base", "configurePreset": "cpu-verify" },
+    { "name": "cuda-verify", "inherits": "cpu-base", "configurePreset": "cuda-verify" }
   ]
 }

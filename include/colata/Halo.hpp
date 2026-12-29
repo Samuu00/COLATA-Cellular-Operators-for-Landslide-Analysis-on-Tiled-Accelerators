@@ -22,6 +22,6 @@ namespace colata{
     };
 
     // MPI_Sendrecv con il rank sopra e sotto; MPI_PROC_NULL ai bordi del dominio (l'halo lì resta com'è).
-    // Con un rank solo non fa niente. Host staging: i puntatori sono sull'host (con CUDA, M5, si passa da buffer pinned).
+    // Con un rank solo non fa niente. I puntatori sono sull'host: CudaBackend passa da un buffer pinned e copia con commitHalo.
     void exchangeHalo(const Grid& g, const HaloRows& rows, MPI_Comm comm);
 }

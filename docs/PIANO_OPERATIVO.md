@@ -48,7 +48,7 @@ COLATA/
 │   ├── Decomposition.cpp
 │   ├── Halo.cpp                # MPI_Sendrecv sulle righe di bordo
 │   ├── DeviceSelect.cpp
-│   ├── CudaBackend.cu          # ✅ (kernel vuoto) → kernel σ1, σ2, riduzioni, copie dell'halo
+│   ├── CudaBackend.cu          # kernel σ1, σ2, riduzioni, copie dell'halo
 │   ├── Metrics.cpp
 │   └── main.cpp                # ✅ colata run --config … (mode = domain) → --backend cpu|cuda in M4, mode = scenarios in M3
 ├── tests/
@@ -65,8 +65,8 @@ COLATA/
 │   │   ├── halo_test.cpp
 │   │   ├── determinism_test.cpp
 │   │   └── scenarios_test.cpp  # conteggi uguali con qualsiasi numero di rank
-│   ├── gpu/                    # solo se c'è una GPU (etichetta CTest "gpu", saltati in locale)
-│   │   └── cpu_vs_gpu_test.cpp
+│   ├── gpu/host_cuda/          # finto runtime CUDA: CudaBackend.cu provato senza GPU (etichetta "gpu_host");
+│   │                           # i test "gpu" (GPU vera) sono mpi/mpi_test.cpp compilato con COLATA_TEST_CUDA
 │   └── regression/
 │       └── pilota_test.cpp     # confronto con il golden in data/reference/ (saltato se i dati mancano)
 ├── tools/
@@ -338,7 +338,7 @@ RunResult runScenarios(B& backend, const Grid& g, const RunConfig& cfg, std::spa
   - Zona pilota con `-np 1..4`: `h_final` e `h_max` identici e uguali al golden. Tempi in `docs/performance.md`.
 
 ### M4 — Una GPU
-- **File:** `CudaBackend.cuh`, `CudaBackend.cu`, `DeviceSelect.*`, `tests/gpu/cpu_vs_gpu_test.cpp`,
+- **File:** `CudaBackend.cuh`, `CudaBackend.cu`, `DeviceSelect.*`, `tests/mpi/mpi_test.cpp` (con `COLATA_TEST_CUDA`), `tests/gpu/host_cuda/`,
   `scripts/run_cloud.sh`, stage `run` del Dockerfile.
 - **Contratto dei kernel:** un thread per cella, controllo dei limiti; il kernel σ1 legge `z`, `h` del centro e dei
   4 vicini e scrive `o[0..3]`; il kernel σ2 legge `o` propri e i `o[opposite]` dei vicini e scrive `hNext` e `hMax`.

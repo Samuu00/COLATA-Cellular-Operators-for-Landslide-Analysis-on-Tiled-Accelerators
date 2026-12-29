@@ -1,11 +1,13 @@
 // M3 con più processi: ctest lo lancia con mpirun -np 1, 2, 3, 4. Ogni rank calcola anche il riferimento seriale
 // (MPI_COMM_SELF): uguale al seriale con ogni P vuol dire uguale tra tutti i P. Le collettive vengono prima degli
 // ASSERT, e i presupposti sono calcolati uguali su tutti i rank: un rank non esce mai da solo da un test.
+// Con COLATA_TEST_CUDA (M4) il backend provato è CudaBackend e il riferimento resta CpuBackend: è il confronto CPU/GPU.
 #include <gtest/gtest.h>
 #include <mpi.h>
 
 #include <algorithm>
 #include <cstring>
+#include <iostream>
 #include <vector>
 
 #include "colata/CpuBackend.hpp"
@@ -13,6 +15,14 @@
 #include "colata/Halo.hpp"
 #include "colata/Mpi.hpp"
 #include "colata/Simulation.hpp"
+
+#ifdef COLATA_TEST_CUDA
+#include "colata/CudaBackend.cuh"
+#include "colata/DeviceSelect.hpp"
+using TestBackend = colata::CudaBackend;
+#else
+using TestBackend = colata::CpuBackend;
+#endif
 
 using namespace colata;
 
@@ -74,7 +84,7 @@ namespace {
         const std::span<const Real> none;
         const std::vector<Real> z = scatterRows(root ? std::span<const Real>(s.z) : none, kRows, kCols, kWorld);
         const std::vector<Real> h = scatterRows(root ? std::span<const Real>(s.h) : none, kRows, kCols, kWorld);
-        CpuBackend b(g);
+        TestBackend b(g);
         b.upload(g, z, h);
 
         auto onSnapshot = [&](int) { if (snapshots) ++*snapshots; };
@@ -194,7 +204,7 @@ TEST(Domain, RejectsAGridThatIsNotTheStrip) {
     const CommInfo ci = commInfo(kWorld);
     if (ci.size == 1) GTEST_SKIP() << "con un rank la zona intera è la striscia";
     const InitialState s = makeInitialState(dem(), source());
-    CpuBackend b(s.grid);
+    TestBackend b(s.grid);
     EXPECT_THROW(runDomain(b, s.grid, config(1), {}, kWorld), std::invalid_argument);  // tutti i rank, prima di MPI
 }
 
@@ -224,7 +234,8 @@ TEST(Scenarios, SameAsSerialAndSortedById) {
 
     CpuBackend b(t.grid);
     const ScenarioOutput want = runScenarios(b, t, cfg, sc, MPI_COMM_SELF);
-    const ScenarioOutput got = runScenarios(b, t, cfg, sc, kWorld);
+    TestBackend tested(t.grid);
+    const ScenarioOutput got = runScenarios(tested, t, cfg, sc, kWorld);
     if (commInfo(kWorld).rank != 0) {
         EXPECT_TRUE(got.results.empty());
         return;
@@ -245,8 +256,60 @@ TEST(Scenarios, SameAsSerialAndSortedById) {
     EXPECT_GT(*std::max_element(got.reachCount.begin(), got.reachCount.end()), 1);  // scenari che si sovrappongono
 }
 
+// σ1 e σ2 a pezzi (bordi e interno, M5) valgono quanto su tutte le righe, e più larghi di un blocco di thread.
+TEST(Backend, RowRangesMatchTheWholeGrid) {
+    AsciiGrid d = dem(), src = dem();
+    d.rows = src.rows = 70;
+    d.cols = src.cols = 75;
+    d.values.clear();
+    src.values.clear();
+    for (int i = 0; i < 70 * 75; ++i) {
+        d.values.push_back(i % 97 == 5 ? Real(-9999) : Real(1500 - 4 * (i / 75) + (i * 31 % 17) / 3.0));
+        src.values.push_back(Real(i % 5 == 0 ? (1 + i % 3) / 3.0 : 0));
+    }
+    const InitialState s = makeInitialState(d, src);
+    const Grid& g = s.grid;
+    const ModelParams p = config(1).params;
+    CpuBackend whole(g);
+    TestBackend parts(g);
+    whole.upload(g, s.z, s.h);
+    parts.upload(g, s.z, s.h);
+    for (int step = 0; step < 20; ++step) {
+        whole.computeOutflows(g, p, 0, 70);
+        whole.updateThickness(g, 0, 70);
+        whole.swapThickness();
+        for (const auto& [a, b] : {std::pair{0, 1}, {69, 70}, {1, 41}, {41, 69}, {5, 5}}) parts.computeOutflows(g, p, a, b);
+        for (const auto& [a, b] : {std::pair{0, 1}, {69, 70}, {1, 41}, {41, 69}, {5, 5}}) parts.updateThickness(g, a, b);
+        parts.swapThickness();
+    }
+    std::vector<Real> h(s.h.size()), hMax(s.h.size()), h2(s.h.size()), hMax2(s.h.size());
+    whole.download(g, h, hMax);
+    parts.download(g, h2, hMax2);
+    EXPECT_TRUE(sameBits(h2, h));
+    EXPECT_TRUE(sameBits(hMax2, hMax));
+    const StepTotals a = whole.reduce(g, p), b = parts.reduce(g, p);
+    EXPECT_GT(a.totalOutflow, 0);
+    EXPECT_EQ(b.mass, a.mass);
+    EXPECT_EQ(b.totalOutflow, a.totalOutflow);
+    EXPECT_EQ(b.activeCells, a.activeCells);
+
+    std::vector<Real> bad(3);
+    std::vector<RowTotals> badRows(3);
+    EXPECT_THROW(parts.upload(g, s.z, bad), std::invalid_argument);
+    EXPECT_THROW(parts.download(g, bad, hMax), std::invalid_argument);
+    EXPECT_THROW(parts.rowTotals(g, p, badRows), std::invalid_argument);
+}
+
 int main(int argc, char** argv) {
     MpiEnv mpi(argc, argv);
+#ifdef COLATA_TEST_CUDA
+    try {
+        selectDevice(localRank(kWorld));
+    } catch (const std::exception& e) {
+        std::cout << "SALTATO, GPU non utilizzabile: " << e.what() << '\n';  // ctest lo riconosce da questa riga
+        return 0;
+    }
+#endif
     ::testing::InitGoogleTest(&argc, argv);
     if (commInfo(kWorld).rank != 0) GTEST_FLAG_SET(brief, true);  // gli altri rank stampano solo i fallimenti
     int failed = RUN_ALL_TESTS();

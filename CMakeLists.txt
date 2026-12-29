@@ -56,7 +56,7 @@ endif()
 
 # ---- colata_cuda ------------------------------------------------------------
 if(COLATA_WITH_CUDA)
-    add_library(colata_cuda STATIC src/CudaBackend.cu)
+    add_library(colata_cuda STATIC src/CudaBackend.cu src/DeviceSelect.cpp)
     # Un solo runtime CUDA: quello statico, che CMake già aggiunge (CMAKE_CUDA_RUNTIME_LIBRARY=Static).
     target_link_libraries(colata_cuda PUBLIC colata_core CUDA::cudart_static)
 endif()
@@ -112,5 +112,35 @@ if(BUILD_TESTING)
              COMMAND ${PROJECT_SOURCE_DIR}/tests/mpi/cli_np.sh $<TARGET_FILE:colata> ${MPIEXEC_EXECUTABLE}
                      ${PROJECT_SOURCE_DIR}/tests/regression/synthetic)
     set_tests_properties(Mpi.CliSameOutputWith1To4Ranks PROPERTIES LABELS mpi PROCESSORS 4 ENVIRONMENT "${COLATA_MPI_ENV}")
-    # I test GPU (M4) useranno DISCOVERY_MODE PRE_TEST: la build non deve eseguire binari CUDA senza GPU.
+
+    # M4: gli stessi test con CudaBackend contro CpuBackend seriale, bit per bit.
+    #   gpu_host: src/CudaBackend.cu compilato da g++ con un finto runtime CUDA, sotto ASan. Gira ovunque.
+    #   gpu:      GPU vera; saltati se manca. Solo nella build di verifica: altrove la FMA cambia i bit (D8).
+    set(COLATA_HOST_CUDA ${PROJECT_SOURCE_DIR}/tests/gpu/host_cuda)
+    set(COLATA_HOST_KERNELS ${CMAKE_CURRENT_BINARY_DIR}/CudaBackend_host.cpp)
+    add_custom_command(OUTPUT ${COLATA_HOST_KERNELS}
+        COMMAND sed -E -f ${COLATA_HOST_CUDA}/kernel.sed ${PROJECT_SOURCE_DIR}/src/CudaBackend.cu > ${COLATA_HOST_KERNELS}
+        DEPENDS src/CudaBackend.cu ${COLATA_HOST_CUDA}/kernel.sed VERBATIM)
+    add_executable(colata_tests_gpu_host tests/mpi/mpi_test.cpp src/DeviceSelect.cpp ${COLATA_HOST_KERNELS})
+    target_include_directories(colata_tests_gpu_host BEFORE PRIVATE ${COLATA_HOST_CUDA})
+    target_compile_options(colata_tests_gpu_host PRIVATE -fsanitize=address)
+    target_link_options(colata_tests_gpu_host PRIVATE -fsanitize=address)
+    target_link_libraries(colata_tests_gpu_host PRIVATE colata_core GTest::gtest)
+    target_compile_definitions(colata_tests_gpu_host PRIVATE COLATA_TEST_CUDA)
+    set(COLATA_GPU_TESTS gpu_host)
+    if(COLATA_WITH_CUDA AND COLATA_VERIFY)
+        add_executable(colata_tests_gpu tests/mpi/mpi_test.cpp)
+        target_link_libraries(colata_tests_gpu PRIVATE colata_cuda GTest::gtest)
+        target_compile_definitions(colata_tests_gpu PRIVATE COLATA_TEST_CUDA)
+        list(APPEND COLATA_GPU_TESTS gpu)
+    endif()
+    foreach(label ${COLATA_GPU_TESTS})
+        foreach(np 1 2 3 4)
+            add_test(NAME ${label}.np${np} COMMAND ${COLATA_MPIRUN} ${np} --oversubscribe --bind-to none ${MPIEXEC_PREFLAGS}
+                     $<TARGET_FILE:colata_tests_${label}> ${MPIEXEC_POSTFLAGS})
+            # detect_leaks=0: OpenMPI non libera tutto alla chiusura.
+            set_tests_properties(${label}.np${np} PROPERTIES LABELS ${label} PROCESSORS ${np}
+                SKIP_REGULAR_EXPRESSION "SALTATO, GPU" ENVIRONMENT "${COLATA_MPI_ENV};ASAN_OPTIONS=detect_leaks=0")
+        endforeach()
+    endforeach()
 endif()

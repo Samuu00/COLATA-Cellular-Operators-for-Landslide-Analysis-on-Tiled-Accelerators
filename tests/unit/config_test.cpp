@@ -67,13 +67,14 @@ TEST(MakeConfig, DefaultsAndValues) {
     EXPECT_EQ(c.reachThreshold, 0);
     EXPECT_EQ(c.threads, 0);
     EXPECT_EQ(c.mode, RunConfig::Mode::Domain);
+    EXPECT_EQ(c.backend, RunConfig::Backend::Cpu);
     EXPECT_EQ(c.outputDir, "/out");
 
     KeyValues kv = minimal();
     kv.erase("source");
     kv.merge(KeyValues{{"mode", "scenarios"}, {"scenarios", "s.csv"}, {"trails", "t.asc"}, {"snapshot_every", "3"},
                        {"reduce_every", "2"}, {"stop_outflow_epsilon", "1e-3"}, {"reach_threshold", "0.25"},
-                       {"threads", "6"}});
+                       {"threads", "6"}, {"backend", "cuda"}});
     const RunConfig s = makeConfig(kv);
     EXPECT_EQ(s.mode, RunConfig::Mode::Scenarios);
     EXPECT_EQ(s.scenarios, "s.csv");
@@ -83,6 +84,7 @@ TEST(MakeConfig, DefaultsAndValues) {
     EXPECT_EQ(s.stopOutflowEpsilon, Real(1e-3));
     EXPECT_EQ(s.reachThreshold, Real(0.25));
     EXPECT_EQ(s.threads, 6);
+    EXPECT_EQ(s.backend, RunConfig::Backend::Cuda);
 }
 
 TEST(MakeConfig, MissingOrEmptyRequiredKeyIsNamed) {
@@ -103,7 +105,8 @@ TEST(MakeConfig, RejectsInvalidValuesAndNamesTheKey) {
         {"reduce_every", "0"},    {"snapshot_every", "-1"}, {"stop_outflow_epsilon", "-1"},
         {"stop_outflow_epsilon", "nan"}, {"reach_threshold", "-0.1"}, {"reach_threshold", "inf"},
         {"mode", "altro"},        {"mode", "scenarios"},    {"sconosciuta", "1"},
-        {"threads", "-1"},        {"threads", "1.5"},       {"threads", "1025"}};
+        {"threads", "-1"},        {"threads", "1.5"},       {"threads", "1025"},
+        {"backend", "gpu"}};
     for (const auto& [key, value] : bad) {
         KeyValues kv = minimal();
         kv[key] = value;

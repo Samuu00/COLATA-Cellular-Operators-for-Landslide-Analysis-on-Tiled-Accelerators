@@ -82,18 +82,23 @@ namespace colata{
                 throw std::invalid_argument("runDomain: la Grid non è la striscia di questo rank (usare localGrid)");
         }
 
+        auto halo = [&](HaloField field){
+            exchangeHalo(g, backend.haloRows(g, field), comm);
+            backend.commitHalo(g, field);
+        };
+
         RunResult result;
-        exchangeHalo(g, backend.haloRows(g, HaloField::Elevation), comm);  // z non cambia: una volta sola
+        halo(HaloField::Elevation);  // z non cambia: una volta sola
         result.history.push_back({0, globalTotals(backend, g, cfg.params, comm), 0.0, 0.0});
 
         double secondsCompute = 0, secondsHalo = 0;
         for(int step = 1; step <= cfg.steps; ++step){
             auto t0 = Clock::now();
-            exchangeHalo(g, backend.haloRows(g, HaloField::Thickness), comm);
+            halo(HaloField::Thickness);
             auto t1 = Clock::now();
             backend.computeOutflows(g, cfg.params, 0, g.localRows);
             auto t2 = Clock::now();
-            exchangeHalo(g, backend.haloRows(g, HaloField::OutflowsSouthNorth), comm);
+            halo(HaloField::OutflowsSouthNorth);
             auto t3 = Clock::now();
             backend.updateThickness(g, 0, g.localRows);
             backend.swapThickness();

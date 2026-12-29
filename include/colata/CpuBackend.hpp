@@ -175,6 +175,8 @@ namespace colata {
                 throw std::invalid_argument("CpuBackend::haloRows: campo sconosciuto");
             }
 
+            void commitHalo(const Grid&, HaloField) {}  // haloRows punta già dentro i campi
+
             void download(const Grid& g, std::span<Real> h, std::span<Real> hMax) const {
                 checkSizes(g, h.size(), hMax.size());
                 for (int r = 0; r < g.localRows; ++r) {
